@@ -49,7 +49,7 @@ export function AppSplash({ ready }: { ready: boolean }) {
             src="/meetshield-logo.png"
             alt=""
             fetchPriority="high"
-            className="relative z-10 size-40 rounded-full object-cover drop-shadow-[0_0_24px_rgba(45,212,191,0.28)]"
+            className="relative z-10 size-40 object-contain drop-shadow-[0_0_24px_rgba(45,212,191,0.28)]"
           />
         </div>
         <div className="text-center">

@@ -1,0 +1,15 @@
+# Optional isolated ML dependencies for ml_pipeline/.venv
+# Never add these packages to root package.json or deploy them with the web app.
+# Core validators, preprocessing math, training scaffold checks, metrics, and
+# unit tests run with Python 3.12 stdlib; install these when running real FP32
+# fine-tuning, ONNX export, or ONNXRuntime evaluation.
+
+numpy==1.26.4
+pillow==10.4.0
+pyyaml==6.0.2
+scikit-learn==1.5.2
+pytest==8.3.3
+onnx==1.16.2
+onnxruntime==1.19.2
+torch==2.4.1
+timm==1.0.9

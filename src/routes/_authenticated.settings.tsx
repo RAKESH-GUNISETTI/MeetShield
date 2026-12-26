@@ -33,7 +33,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { supabase } from "@/integrations/supabase/client";
+import { AUTH_USER_QUERY_KEY } from "@/lib/auth-profile";
 import { profileQueryOptions, saveExtendedProfile, updateAvatarPath } from "@/lib/meetshield-data";
 import {
   COMMON_TIMEZONES,
@@ -51,6 +51,9 @@ import { useTheme, type ThemeMode } from "@/lib/theme";
 
 const AvatarCropDialog = lazy(() =>
   import("@/components/AvatarCropDialog").then((m) => ({ default: m.AvatarCropDialog })),
+);
+const AdminUsersPanel = lazy(() =>
+  import("@/components/AdminUsersPanel").then((m) => ({ default: m.AdminUsersPanel })),
 );
 
 const PERMISSION_LABELS: { key: Permission; label: WorkspaceCopyKey }[] = [
@@ -126,6 +129,7 @@ function AccountSettingsPage() {
 
   // Security controls
   const [newEmail, setNewEmail] = useState(currentUser.email ?? "");
+  const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [savingProfile, setSavingProfile] = useState(false);
@@ -177,6 +181,9 @@ function AccountSettingsPage() {
       });
       setTheme(prefTheme);
       queryClient.setQueryData(profileQueryOptions(currentUser.id).queryKey, result.profile);
+      if (result.user) {
+        queryClient.setQueryData(AUTH_USER_QUERY_KEY, result.user);
+      }
       await router.invalidate();
       toast.success(text("Profile and preferences saved."));
     } catch (err) {
@@ -189,6 +196,7 @@ function AccountSettingsPage() {
   async function handleSaveAvatar(dataUrl: string) {
     const updated = await updateAvatarPath(currentUser.id, dataUrl);
     queryClient.setQueryData(profileQueryOptions(currentUser.id).queryKey, updated);
+    await queryClient.invalidateQueries({ queryKey: AUTH_USER_QUERY_KEY });
     toast.success(text("Profile photo updated."));
   }
 
@@ -196,6 +204,7 @@ function AccountSettingsPage() {
     try {
       const updated = await updateAvatarPath(currentUser.id, null);
       queryClient.setQueryData(profileQueryOptions(currentUser.id).queryKey, updated);
+      await queryClient.invalidateQueries({ queryKey: AUTH_USER_QUERY_KEY });
       toast.success(text("Profile photo removed."));
     } catch {
       toast.error(text("Could not remove profile photo."));
@@ -204,25 +213,7 @@ function AccountSettingsPage() {
 
   async function handleEmailUpdate(event: FormEvent) {
     event.preventDefault();
-    const trimmed = newEmail.trim();
-    if (!trimmed || trimmed === currentUser.email) {
-      toast.info(text("Enter a new email address to request an update."));
-      return;
-    }
-    setSavingSecurity(true);
-    try {
-      const { error } = await supabase.auth.updateUser({ email: trimmed });
-      if (error) throw error;
-      toast.success(
-        text("Verification link sent to {email}. Confirm both addresses to complete change.", {
-          email: trimmed,
-        }),
-      );
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : text("Could not initiate email update."));
-    } finally {
-      setSavingSecurity(false);
-    }
+    toast.info(text("Self-service email change is unavailable in independent PostgreSQL mode."));
   }
 
   async function handlePasswordUpdate(event: FormEvent) {
@@ -235,10 +226,27 @@ function AccountSettingsPage() {
       toast.error(text("Passwords do not match."));
       return;
     }
+    if (currentPassword.length === 0) {
+      toast.error(text("Enter your current password"));
+      return;
+    }
     setSavingSecurity(true);
     try {
-      const { error } = await supabase.auth.updateUser({ password: newPassword });
-      if (error) throw error;
+      const res = await fetch("/api/auth/change-password", {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          currentPassword,
+          newPassword,
+          revokeOtherSessions: true,
+        }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { message?: string } | null;
+        throw new Error(body?.message || text("Could not update password."));
+      }
+      setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
       toast.success(text("Password updated successfully."));
@@ -600,13 +608,12 @@ function AccountSettingsPage() {
                   onChange={(event) => setNewEmail(event.target.value)}
                 />
               </div>
-              <Button
-                type="submit"
-                variant="outline"
-                disabled={savingSecurity || newEmail.trim() === currentUser.email}
-              >
+              <Button type="submit" variant="outline" disabled>
                 {text("Request email change")}
               </Button>
+              <p className="text-xs text-muted-foreground">
+                {text("Self-service email change is unavailable in independent PostgreSQL mode.")}
+              </p>
             </form>
 
             <form
@@ -616,6 +623,16 @@ function AccountSettingsPage() {
               <div className="flex items-center gap-2 text-primary">
                 <KeyRound className="size-4" aria-hidden="true" />
                 <h3 className="text-sm font-semibold text-foreground">{text("Change password")}</h3>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="security-current-password">{text("Current password")}</Label>
+                <Input
+                  id="security-current-password"
+                  type="password"
+                  value={currentPassword}
+                  onChange={(event) => setCurrentPassword(event.target.value)}
+                  placeholder={text("Enter your current password")}
+                />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="security-password">{text("New password")}</Label>
@@ -684,6 +701,16 @@ function AccountSettingsPage() {
               })}
             </ul>
           </div>
+
+          {initialExt.role === "ADMIN" && (
+            <Suspense fallback={null}>
+              <AdminUsersPanel
+                currentUserId={currentUser.id}
+                language={language}
+                timezone={timezone}
+              />
+            </Suspense>
+          )}
 
           <div className="flex items-start gap-3 rounded-xl border border-border bg-card p-5">
             <ShieldCheck className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden="true" />

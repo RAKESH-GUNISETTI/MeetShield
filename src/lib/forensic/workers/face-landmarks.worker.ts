@@ -67,6 +67,23 @@ XMLHttpRequest.prototype.open = function (
   return originalXhrOpen.call(this, method, url, async ?? true, username, password);
 };
 
+function deriveHorizontalYawProxy(landmarks: NormalizedLandmark[]): number | null {
+  // MediaPipe FaceMesh indices: 1 = nose tip, 234 = subject right cheek / image left edge,
+  // 454 = subject left cheek / image right edge. Returns a scalar asymmetry proxy only.
+  const nose = landmarks[1];
+  const cheekA = landmarks[234];
+  const cheekB = landmarks[454];
+  if (!nose || !cheekA || !cheekB) return null;
+  if (!Number.isFinite(nose.x) || !Number.isFinite(cheekA.x) || !Number.isFinite(cheekB.x)) {
+    return null;
+  }
+  const span = Math.abs(cheekB.x - cheekA.x);
+  if (span < 0.04) return null;
+  const midpoint = (cheekA.x + cheekB.x) / 2;
+  const ratio = (nose.x - midpoint) / span;
+  return Number.isFinite(ratio) ? Math.max(-2, Math.min(2, Number(ratio.toFixed(4)))) : null;
+}
+
 function deriveFaceGeometry(
   landmarks: NormalizedLandmark[],
   faceIndex: number,
@@ -80,6 +97,7 @@ function deriveFaceGeometry(
   landmarkCoverage: number;
   geometricPlausibility: "AVAILABLE" | "UNAVAILABLE" | "INVALID";
   faceSizeRatio: number;
+  horizontalYawProxy: number | null;
 } {
   if (landmarks.length === 0) {
     return {
@@ -92,6 +110,7 @@ function deriveFaceGeometry(
       landmarkCoverage: 0,
       geometricPlausibility: "UNAVAILABLE",
       faceSizeRatio: 0,
+      horizontalYawProxy: null,
     };
   }
 
@@ -115,6 +134,7 @@ function deriveFaceGeometry(
       landmarkCoverage: coverage,
       geometricPlausibility: "INVALID",
       faceSizeRatio: 0,
+      horizontalYawProxy: null,
     };
   }
 
@@ -138,6 +158,7 @@ function deriveFaceGeometry(
     landmarkCoverage: coverage,
     geometricPlausibility,
     faceSizeRatio,
+    horizontalYawProxy: deriveHorizontalYawProxy(landmarks),
   };
 }
 

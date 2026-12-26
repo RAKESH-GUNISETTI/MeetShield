@@ -31,6 +31,7 @@ export function isGeneratedChangedFile(file) {
     file.startsWith("blob-report/") ||
     file.startsWith(".lovable/") ||
     file.startsWith("public/mediapipe-wasm/") ||
+    file.startsWith("public/libav/") ||
     file.startsWith(".output/") ||
     file.startsWith(".wrangler/")
   );

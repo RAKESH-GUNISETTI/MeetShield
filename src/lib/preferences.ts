@@ -1,5 +1,4 @@
-import type { User } from "@supabase/supabase-js";
-
+import type { MeetShieldAuthUser } from "@/lib/auth-profile";
 import { normalizeUserRole, type UserRole } from "@/lib/rbac";
 import type { ThemeMode } from "@/lib/theme";
 
@@ -125,7 +124,7 @@ export function getDefaultPreferences(): UserPreferences {
   };
 }
 
-export function extractExtendedProfile(user: User): ExtendedProfileMetadata {
+export function extractExtendedProfile(user: MeetShieldAuthUser): ExtendedProfileMetadata {
   const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
   const prefsRaw = (meta["preferences"] ?? {}) as Record<string, unknown>;
   const notifRaw = (prefsRaw["notifications"] ?? {}) as Record<string, unknown>;

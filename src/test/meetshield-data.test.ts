@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { User } from "@supabase/supabase-js";
+import type { MeetShieldAuthUser } from "@/lib/auth-profile";
 
 import { CASE_STATUSES } from "@/lib/meetshield-data";
 import {
@@ -51,7 +51,7 @@ describe("MeetShield case workflow", () => {
     });
 
     it("normalizes invalid saved timezones to the deterministic UTC default", () => {
-      const user: User = {
+      const user: MeetShieldAuthUser = {
         id: "user-1",
         app_metadata: {},
         user_metadata: {

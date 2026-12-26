@@ -1,3 +1,15 @@
+export class MediaDecodeError extends Error {
+  readonly code: number | null;
+  readonly mediaMessage: string | null;
+
+  constructor(message: string, code: number | null = null, mediaMessage: string | null = null) {
+    super(message);
+    this.name = "MediaDecodeError";
+    this.code = code;
+    this.mediaMessage = mediaMessage;
+  }
+}
+
 export function abortError(): Error {
   const error = new Error("Media analysis was cancelled.");
   error.name = "AbortError";
@@ -33,7 +45,16 @@ export function waitForMediaEvent(
     };
     const handleError = () => {
       cleanup();
-      reject(new Error("Browser media decoder reported an error."));
+      const code = media.error?.code ?? null;
+      const mediaMessage = media.error?.message?.trim() || null;
+      const suffix = code !== null ? ` (MediaError code ${code})` : "";
+      reject(
+        new MediaDecodeError(
+          `Browser media decoder reported an error${suffix}.`,
+          code,
+          mediaMessage,
+        ),
+      );
     };
     const handleAbort = () => {
       cleanup();

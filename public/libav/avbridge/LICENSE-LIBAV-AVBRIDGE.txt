@@ -1,0 +1,21 @@
+﻿MeetShield Third-Party Notice: libav.js (avbridge custom variant)
+
+Files in this directory:
+- libav-avbridge.mjs
+- libav-6.8.8.0-avbridge.wasm.mjs
+- libav-6.8.8.0-avbridge.wasm.wasm
+
+License: GNU Lesser General Public License version 2.1 or later (LGPL-2.1-or-later)
+Full license text: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.en.html
+
+Origin / Source Code:
+- Sourced unmodified from npm package avbridge@2.14.0 (vendor/libav/avbridge/)
+- Upstream libav.js: https://github.com/Yahweasel/libav.js
+- Upstream build script: https://github.com/keishi/avbridge/blob/main/scripts/build-libav.sh
+- FFmpeg legal notice: https://ffmpeg.org/legal.html
+
+LGPL-2.1 Section 6 Replaceability:
+These files are served separately under /libav/avbridge/ and loaded dynamically
+at runtime only when the browser's native <video> decoder cannot decode a local
+media file (for example, MPEG-4 Part 2 / mp4v). They are not statically bundled
+into the application JS and may be replaced with a compatible libav.js build.

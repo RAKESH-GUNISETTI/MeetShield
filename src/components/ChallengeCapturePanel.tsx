@@ -8,7 +8,13 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import type { SupportedLanguage } from "@/lib/preferences";
 import {
+  assessChallengeVideoBlob,
+  classifyChallengePrompt,
+  type ChallengeActionVerificationStatus,
+} from "@/lib/challenge-assessment";
+import {
   buildChallengeCaptureMetadata,
+  ChallengeReplayGuard,
   createChallengePrompt,
   isChallengePromptActive,
   sha256Blob,
@@ -17,10 +23,21 @@ import {
 } from "@/lib/challenge-capture";
 import { workspaceText, type WorkspaceCopyKey } from "@/lib/workspace-copy";
 
-export function ChallengeCapturePanel({ language = "en" }: { language?: SupportedLanguage }) {
+export function ChallengeCapturePanel({
+  language = "en",
+  caseId,
+  sessionId,
+  onChallengeCaptured,
+}: {
+  language?: SupportedLanguage;
+  caseId?: string;
+  sessionId?: string;
+  onChallengeCaptured?: (metadata: ChallengeCaptureMetadata) => Promise<void> | void;
+}) {
   const [prompt, setPrompt] = useState<ChallengePrompt | null>(null);
   const [recording, setRecording] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [assessing, setAssessing] = useState(false);
   const [consented, setConsented] = useState(false);
   const [remainingSec, setRemainingSec] = useState(0);
   const [error, setError] = useState("");
@@ -30,10 +47,12 @@ export function ChallengeCapturePanel({ language = "en" }: { language?: Supporte
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
+  const assessmentAbortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(false);
   const captureRequestRef = useRef(0);
   const captureStartedAtRef = useRef<number | null>(null);
   const recordingFailedRef = useRef(false);
+  const replayGuardRef = useRef(new ChallengeReplayGuard());
   const text = (key: WorkspaceCopyKey, values?: Record<string, string | number>) =>
     workspaceText(language, key, values);
 
@@ -42,6 +61,8 @@ export function ChallengeCapturePanel({ language = "en" }: { language?: Supporte
     return () => {
       mountedRef.current = false;
       captureRequestRef.current += 1;
+      assessmentAbortRef.current?.abort();
+      assessmentAbortRef.current = null;
       if (timerRef.current !== null) window.clearInterval(timerRef.current);
       if (recorderRef.current?.state === "recording") {
         recorderRef.current.onstop = null;
@@ -63,7 +84,7 @@ export function ChallengeCapturePanel({ language = "en" }: { language?: Supporte
     setMetadata(null);
     setConsented(false);
     try {
-      setPrompt(createChallengePrompt(new Date(), 300, language));
+      setPrompt(createChallengePrompt(new Date(), 300, language, { caseId, sessionId }));
     } catch {
       setPrompt(null);
       setError(text("Secure random challenge generation is unavailable in this browser."));
@@ -73,6 +94,10 @@ export function ChallengeCapturePanel({ language = "en" }: { language?: Supporte
   async function startChallenge() {
     const activePrompt = prompt;
     if (!activePrompt || !isChallengePromptActive(activePrompt)) {
+      setError(text("This challenge expired before capture. Create a new challenge."));
+      return;
+    }
+    if (replayGuardRef.current.hasUsed(activePrompt.nonce)) {
       setError(text("This challenge expired before capture. Create a new challenge."));
       return;
     }
@@ -186,13 +211,32 @@ export function ChallengeCapturePanel({ language = "en" }: { language?: Supporte
     }
     try {
       const sha256 = await sha256Blob(result);
+      replayGuardRef.current.consume(completedPrompt.nonce);
       const completed = { ...completedPrompt, completed: true };
+      const promptKind = classifyChallengePrompt(completed.promptKind, completed.instruction);
+      assessmentAbortRef.current?.abort();
+      const assessmentController = new AbortController();
+      assessmentAbortRef.current = assessmentController;
+      if (mountedRef.current) setAssessing(true);
+      const assessment = await assessChallengeVideoBlob(result, {
+        promptKind,
+        recordedDurationSec,
+        signal: assessmentController.signal,
+      });
+      if (assessmentAbortRef.current === assessmentController) {
+        assessmentAbortRef.current = null;
+      }
       const captureMetadata = buildChallengeCaptureMetadata(
         completed,
         result,
         sha256,
         recordedDurationSec,
+        new Date(),
+        assessment,
       );
+      if (onChallengeCaptured) {
+        await Promise.resolve(onChallengeCaptured(captureMetadata)).catch(() => undefined);
+      }
       if (mountedRef.current) {
         setPrompt(completed);
         setBlob(result);
@@ -207,6 +251,8 @@ export function ChallengeCapturePanel({ language = "en" }: { language?: Supporte
             : text("The capture could not be finalized."),
         );
       }
+    } finally {
+      if (mountedRef.current) setAssessing(false);
     }
   }
 
@@ -297,17 +343,42 @@ export function ChallengeCapturePanel({ language = "en" }: { language?: Supporte
         </p>
       )}
 
-      {metadata && (
+      {assessing && (
         <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
-          {text(
-            "Browser capture ran for {recorded} of the requested {requested} seconds; media duration and requested action are not independently verified.",
-            {
-              recorded: metadata.recordedDurationSec.toFixed(2),
-              requested: metadata.requestedDurationSec,
-            },
-          )}{" "}
-          {text("Requested action verification: not performed.")}
+          {language === "es"
+            ? "Evaluando localmente la respuesta al desafío en el navegador..."
+            : "Running browser-local challenge response assessment..."}
         </p>
+      )}
+
+      {metadata && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="space-y-2 rounded-lg border border-border bg-muted/25 p-4 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-medium text-foreground">
+              {language === "es" ? "Evaluación de respuesta local" : "Local response assessment"}
+            </span>
+            <Badge
+              variant="outline"
+              className={`font-mono text-[10px] uppercase ${challengeStatusBadgeClass(metadata.actionVerificationStatus)}`}
+            >
+              {metadata.actionVerificationStatus.replaceAll("_", " ")}
+            </Badge>
+          </div>
+          <p className="text-muted-foreground">
+            {text(
+              "Browser capture ran for {recorded} of the requested {requested} seconds; media duration and requested action are not independently verified.",
+              {
+                recorded: metadata.recordedDurationSec.toFixed(2),
+                requested: metadata.requestedDurationSec,
+              },
+            )}
+          </p>
+          <p className="leading-5 text-muted-foreground">{metadata.actionAssessmentReason}</p>
+        </div>
       )}
 
       {error && (
@@ -359,4 +430,18 @@ export function ChallengeCapturePanel({ language = "en" }: { language?: Supporte
       </div>
     </div>
   );
+}
+
+function challengeStatusBadgeClass(status: ChallengeActionVerificationStatus): string {
+  switch (status) {
+    case "RESPONSE_CONSISTENT":
+      return "border-chart-1/35 bg-chart-1/10 text-chart-1";
+    case "ACTION_NOT_OBSERVED":
+      return "border-destructive/35 bg-destructive/10 text-destructive";
+    case "INCONCLUSIVE":
+      return "border-chart-2/35 bg-chart-2/10 text-chart-2";
+    case "UNSUPPORTED_ACTION":
+    case "NOT_PERFORMED":
+      return "border-border bg-muted/40 text-muted-foreground";
+  }
 }

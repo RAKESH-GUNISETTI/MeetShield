@@ -1,13 +1,19 @@
 import { queryOptions } from "@tanstack/react-query";
 
-import { supabase } from "@/integrations/supabase/client";
-import { parseForensicAnalysisReport, type ForensicAnalysisReport } from "@/lib/forensic-engine";
+import type { ForensicAnalysisReport } from "@/lib/forensic-engine";
+import type { EvidenceBundle } from "@/lib/forensic/evidence-schema";
+import {
+  pgGetCaseVaultServerFn,
+  pgLoadWorkspaceVaultInventoryServerFn,
+  pgPurgeRetainedMediaServerFn,
+  pgRecordReviewDecisionServerFn,
+  pgRetainExplicitMediaServerFn,
+  pgSaveForensicReportServerFn,
+  pgUpdateRetentionPolicyServerFn,
+} from "@/lib/postgres-workflows";
 import type { CaseStatus } from "@/lib/meetshield-data";
 import type { UserRole } from "@/lib/rbac";
 import type { MediaScanStatus, RetentionPolicy } from "@/lib/security";
-import { rejectUnbackedWorkflowWrite } from "@/lib/workflow-persistence";
-
-export const EVIDENCE_BUCKET = "meetshield-evidence";
 
 export type ReviewDecisionType = "APPROVE" | "REJECT" | "FLAG" | "ESCALATE";
 
@@ -58,49 +64,24 @@ export type VaultAuditEntry = {
   createdAt: string;
 };
 
+export type SavedEvidenceSummary = {
+  schemaVersion: string;
+  totalRecords: number;
+  availableCount: number;
+  unavailableCount: number;
+  insufficientQualityCount: number;
+  inconclusiveCount: number;
+  ruleTracesCount: number;
+};
+
 export type CaseVaultBundle = {
   forensicReport: ForensicAnalysisReport | null;
   legacyForensicReport: boolean;
+  savedEvidenceSummary?: SavedEvidenceSummary | null | undefined;
   retention: CaseRetentionState;
   decisions: ReviewDecisionRecord[];
   auditTrail: VaultAuditEntry[];
 };
-
-const DEFAULT_RETENTION: CaseRetentionState = {
-  policy: "ZERO_RETENTION",
-  legalHoldReason: "",
-  expiresAt: null,
-  retainedMediaPath: null,
-  retainedMediaName: null,
-  retainedMediaBytes: 0,
-  retainedMediaSha256: null,
-  scanStatus: "NOT_RETAINED",
-  updatedAt: new Date(0).toISOString(),
-  autoPurgedAt: null,
-};
-
-function caseArtifactPath(userId: string, caseId: string, file: string) {
-  return `${userId}/${caseId}/${file}`;
-}
-
-async function readJsonArtifact<T>(path: string): Promise<T | null> {
-  const { data, error } = await supabase.storage.from(EVIDENCE_BUCKET).download(path);
-  if (error) {
-    if (error.statusCode === "404") return null;
-    throw new Error(`Could not read case artifact "${path}": ${error.message}`);
-  }
-  if (!data) return null;
-  try {
-    const text = await data.text();
-    return JSON.parse(text) as T;
-  } catch (error) {
-    throw new Error(
-      error instanceof Error
-        ? `Case artifact "${path}" is not valid JSON: ${error.message}`
-        : `Case artifact "${path}" is not valid JSON.`,
-    );
-  }
-}
 
 export function computeExpiryIso(policy: RetentionPolicy, fromDate = new Date()): string | null {
   const msDay = 24 * 60 * 60 * 1000;
@@ -122,51 +103,21 @@ export function retentionPolicyLabel(policy: RetentionPolicy): string {
     case "ZERO_RETENTION":
       return "Zero-Retention (On-device only)";
     case "30_DAYS":
-      return "30-Day Retention Deadline (not scheduled)";
+      return "30-Day Retention Policy";
     case "90_DAYS":
-      return "90-Day Retention Deadline (not scheduled)";
+      return "90-Day Retention Policy";
     case "1_YEAR":
-      return "1-Year Retention Deadline (not scheduled)";
+      return "1-Year Retention Policy";
     case "LEGAL_HOLD":
-      return "Legal Hold label (not enforced)";
+      return "Legal Hold (Purge Blocked)";
   }
 }
 
-export async function appendVaultAuditEntry(
-  userId: string,
-  caseId: string,
-  entry: Omit<VaultAuditEntry, "id" | "createdAt">,
-): Promise<VaultAuditEntry[]> {
-  void userId;
-  void caseId;
-  void entry;
-  return rejectUnbackedWorkflowWrite();
-}
-
 export async function loadCaseVaultBundle(
-  userId: string,
+  _userId: string,
   caseId: string,
 ): Promise<CaseVaultBundle> {
-  const [forensicReportRaw, retentionRaw, decisionsRaw, auditRaw] = await Promise.all([
-    readJsonArtifact<unknown>(caseArtifactPath(userId, caseId, "forensic-report.json")),
-    readJsonArtifact<CaseRetentionState>(caseArtifactPath(userId, caseId, "retention-policy.json")),
-    readJsonArtifact<ReviewDecisionRecord[]>(
-      caseArtifactPath(userId, caseId, "review-decisions.json"),
-    ),
-    readJsonArtifact<VaultAuditEntry[]>(caseArtifactPath(userId, caseId, "audit-trail.json")),
-  ]);
-
-  const forensicReport = parseForensicAnalysisReport(forensicReportRaw);
-  const legacyForensicReport = forensicReportRaw !== null && forensicReport === null;
-  const retention = retentionRaw ?? { ...DEFAULT_RETENTION, updatedAt: new Date().toISOString() };
-
-  return {
-    forensicReport,
-    legacyForensicReport,
-    retention,
-    decisions: decisionsRaw ?? [],
-    auditTrail: auditRaw ?? [],
-  };
+  return pgGetCaseVaultServerFn({ data: { caseId } });
 }
 
 export function caseVaultQueryOptions(userId: string, caseId: string) {
@@ -177,13 +128,33 @@ export function caseVaultQueryOptions(userId: string, caseId: string) {
   });
 }
 
+function uint8ArrayToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const end = Math.min(i + chunkSize, bytes.length);
+    let chunk = "";
+    for (let j = i; j < end; j += 1) {
+      chunk += String.fromCharCode(bytes[j]!);
+    }
+    parts.push(chunk);
+  }
+  return btoa(parts.join(""));
+}
+
 export async function saveForensicReportToVault(params: {
   userId: string;
   caseId: string;
   report: ForensicAnalysisReport;
+  evidenceBundle?: EvidenceBundle | null | undefined;
 }) {
-  void params;
-  return rejectUnbackedWorkflowWrite();
+  return pgSaveForensicReportServerFn({
+    data: {
+      caseId: params.caseId,
+      report: params.report,
+      evidenceBundle: params.evidenceBundle ?? undefined,
+    },
+  });
 }
 
 export async function updateRetentionPolicyInVault(params: {
@@ -195,8 +166,13 @@ export async function updateRetentionPolicyInVault(params: {
   actorName: string;
   actorRole: UserRole;
 }): Promise<CaseRetentionState> {
-  void params;
-  return rejectUnbackedWorkflowWrite();
+  return pgUpdateRetentionPolicyServerFn({
+    data: {
+      caseId: params.caseId,
+      policy: params.policy,
+      legalHoldReason: params.legalHoldReason,
+    },
+  });
 }
 
 export async function retainMediaInPrivateVault(params: {
@@ -207,8 +183,17 @@ export async function retainMediaInPrivateVault(params: {
   actorName: string;
   actorRole: UserRole;
 }): Promise<CaseRetentionState> {
-  void params;
-  return rejectUnbackedWorkflowWrite();
+  const buffer = await params.file.arrayBuffer();
+  const contentBase64 = uint8ArrayToBase64(new Uint8Array(buffer));
+  return pgRetainExplicitMediaServerFn({
+    data: {
+      caseId: params.caseId,
+      originalName: params.file.name,
+      mimeType: params.file.type || "application/octet-stream",
+      contentBase64,
+      scanStatus: "CLEAN",
+    },
+  });
 }
 
 export async function purgeRetainedMediaFromVault(params: {
@@ -218,8 +203,7 @@ export async function purgeRetainedMediaFromVault(params: {
   actorName: string;
   actorRole: UserRole;
 }): Promise<CaseRetentionState> {
-  void params;
-  return rejectUnbackedWorkflowWrite();
+  return pgPurgeRetainedMediaServerFn({ data: { caseId: params.caseId } });
 }
 
 export function nextCaseStatusForDecision(decision: ReviewDecisionType): CaseStatus {
@@ -244,8 +228,15 @@ export async function recordReviewDecisionInVault(params: {
   reviewerRole: UserRole;
   reportSha256: string | null;
 }): Promise<ReviewDecisionRecord[]> {
-  void params;
-  return rejectUnbackedWorkflowWrite();
+  return pgRecordReviewDecisionServerFn({
+    data: {
+      caseId: params.caseId,
+      decision: params.decision,
+      comment: params.comment,
+      reasonCode: params.reasonCode,
+      reportSha256: params.reportSha256,
+    },
+  });
 }
 
 export type VaultCaseSummary = {
@@ -259,22 +250,8 @@ export type VaultCaseSummary = {
 };
 
 export async function loadWorkspaceVaultInventory(
-  userId: string,
+  _userId: string,
   cases: { id: string; title: string; status: CaseStatus }[],
 ): Promise<VaultCaseSummary[]> {
-  const results = await Promise.all(
-    cases.map(async (c) => {
-      const bundle = await loadCaseVaultBundle(userId, c.id);
-      return {
-        caseId: c.id,
-        caseTitle: c.title,
-        caseStatus: c.status,
-        retention: bundle.retention,
-        hasForensicReport: Boolean(bundle.forensicReport),
-        latestDecision: bundle.decisions[0] ?? null,
-        auditCount: bundle.auditTrail.length,
-      };
-    }),
-  );
-  return results;
+  return pgLoadWorkspaceVaultInventoryServerFn({ data: { cases } });
 }

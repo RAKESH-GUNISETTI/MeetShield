@@ -25,10 +25,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatTimestamp, type SupportedLanguage } from "@/lib/preferences";
 import { hasPermission, parseUserRole, type UserRole } from "@/lib/rbac";
 import { getLocalizedRoleMeta, workspaceText, type WorkspaceCopyKey } from "@/lib/workspace-copy";
-import {
-  RELATIONAL_WORKFLOW_WRITES_AVAILABLE,
-  WORKFLOW_PERSISTENCE_BLOCKED_MESSAGE,
-} from "@/lib/workflow-persistence";
+const WORKFLOW_PERSISTENCE_BLOCKED_MESSAGE =
+  "Relational workflow writes are currently disabled." as const;
 import { type ReviewDecisionRecord, type ReviewDecisionType } from "@/lib/vault-storage";
 
 const DECISION_META: Record<
@@ -76,12 +74,14 @@ export function ReviewDecisionPanel({
   role,
   language,
   timezone,
+  relationalWritesAvailable = true,
   onSubmitDecision,
 }: {
   decisions: ReviewDecisionRecord[];
   role: UserRole;
   language: SupportedLanguage;
   timezone: string;
+  relationalWritesAvailable?: boolean;
   onSubmitDecision: (input: {
     decision: ReviewDecisionType;
     comment: string;
@@ -100,8 +100,8 @@ export function ReviewDecisionPanel({
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    if (!RELATIONAL_WORKFLOW_WRITES_AVAILABLE) {
-      toast.error(text(WORKFLOW_PERSISTENCE_BLOCKED_MESSAGE));
+    if (!relationalWritesAvailable) {
+      toast.error(WORKFLOW_PERSISTENCE_BLOCKED_MESSAGE);
       return;
     }
     if (decision !== "FLAG" && !canDecide) {
@@ -136,7 +136,7 @@ export function ReviewDecisionPanel({
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       {/* Decision Form */}
       <form
-        className="space-y-5 rounded-xl border border-border bg-card p-6"
+        className="min-w-0 space-y-5 rounded-xl border border-border bg-card p-6"
         onSubmit={(e) => void handleSubmit(e)}
       >
         <div className="flex items-center justify-between gap-2">
@@ -153,8 +153,7 @@ export function ReviewDecisionPanel({
           {(["APPROVE", "REJECT", "FLAG", "ESCALATE"] as const).map((option) => {
             const meta = DECISION_META[option];
             const Icon = meta.icon;
-            const allowed =
-              RELATIONAL_WORKFLOW_WRITES_AVAILABLE && (option === "FLAG" ? canFlag : canDecide);
+            const allowed = relationalWritesAvailable && (option === "FLAG" ? canFlag : canDecide);
             const selected = decision === option;
             return (
               <button
@@ -197,12 +196,12 @@ export function ReviewDecisionPanel({
           )}
         </p>
 
-        {!RELATIONAL_WORKFLOW_WRITES_AVAILABLE && (
+        {!relationalWritesAvailable && (
           <p
             className="rounded-md border border-chart-2/35 bg-chart-2/10 p-3 text-xs leading-5 text-foreground"
             role="status"
           >
-            {text(WORKFLOW_PERSISTENCE_BLOCKED_MESSAGE)}{" "}
+            {WORKFLOW_PERSISTENCE_BLOCKED_MESSAGE}{" "}
             {text("Existing decision records are an unverified, owner-editable Storage snapshot.")}
           </p>
         )}
@@ -226,7 +225,7 @@ export function ReviewDecisionPanel({
           <Select
             value={reasonCode}
             onValueChange={setReasonCode}
-            disabled={!RELATIONAL_WORKFLOW_WRITES_AVAILABLE}
+            disabled={!relationalWritesAvailable}
           >
             <SelectTrigger id="review-reason-code">
               <SelectValue />
@@ -262,7 +261,7 @@ export function ReviewDecisionPanel({
             maxLength={2000}
             value={comment}
             onChange={(event) => setComment(event.target.value)}
-            disabled={!RELATIONAL_WORKFLOW_WRITES_AVAILABLE}
+            disabled={!relationalWritesAvailable}
             placeholder={text(
               "Document reviewer observations and the rationale for this disposition...",
             )}
@@ -272,7 +271,7 @@ export function ReviewDecisionPanel({
         <Button
           type="submit"
           className="w-full"
-          disabled={submitting || !RELATIONAL_WORKFLOW_WRITES_AVAILABLE}
+          disabled={submitting || !relationalWritesAvailable}
         >
           {submitting && <LoaderCircle className="animate-spin" aria-hidden="true" />}
           {text("Submit {decision} disposition", { decision })}
@@ -280,19 +279,32 @@ export function ReviewDecisionPanel({
       </form>
 
       {/* Decision History */}
-      <section className="rounded-xl border border-border bg-card p-6">
+      <section className="min-w-0 rounded-xl border border-border bg-card p-6">
         <div className="flex items-center justify-between border-b border-border pb-4">
           <div className="flex items-center gap-2">
             <History className="size-4 text-primary" aria-hidden="true" />
             <h2 className="text-base font-semibold">
-              {text("Stored Decision Snapshot ({count})", { count: decisions.length })}
+              {relationalWritesAvailable
+                ? language === "es"
+                  ? `Historial de decisiones (${decisions.length})`
+                  : `Decision History (${decisions.length})`
+                : text("Stored Decision Snapshot ({count})", { count: decisions.length })}
             </h2>
           </div>
+          {relationalWritesAvailable && (
+            <Badge variant="outline" className="font-mono text-[10px] uppercase">
+              {language === "es" ? "PostgreSQL · anexión" : "PostgreSQL · append-only"}
+            </Badge>
+          )}
         </div>
         <p className="mt-3 text-xs leading-5 text-muted-foreground">
-          {text(
-            "These legacy Storage records are editable by the case owner and are not an authoritative or append-only review history.",
-          )}
+          {relationalWritesAvailable
+            ? language === "es"
+              ? "Disposiciones de revisión autoritativas y de solo anexión persistidas en PostgreSQL con control de roles en el servidor."
+              : "Authoritative, append-only review dispositions persisted in PostgreSQL with server-side role enforcement."
+            : text(
+                "These legacy Storage records are editable by the case owner and are not an authoritative or append-only review history.",
+              )}
         </p>
 
         {decisions.length > 0 ? (
@@ -360,11 +372,21 @@ export function ReviewDecisionPanel({
           </ol>
         ) : (
           <div className="py-12 text-center">
-            <p className="text-sm font-medium">{text("No entries in the current snapshot")}</p>
+            <p className="text-sm font-medium">
+              {relationalWritesAvailable
+                ? language === "es"
+                  ? "Aún no se han registrado decisiones de revisión"
+                  : "No review decisions recorded yet"
+                : text("No entries in the current snapshot")}
+            </p>
             <p className="mt-1 text-xs text-muted-foreground">
-              {text(
-                "Review decision submission is disabled until trusted relational persistence is configured.",
-              )}
+              {relationalWritesAvailable
+                ? language === "es"
+                  ? "Envía una disposición de revisión autorizada para guardarla en el historial inmutable del caso."
+                  : "Submit an authorized reviewer disposition to record it in the case audit log."
+                : text(
+                    "Review decision submission is disabled until trusted relational persistence is configured.",
+                  )}
             </p>
           </div>
         )}

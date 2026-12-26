@@ -14,6 +14,7 @@ import {
   Area,
   AreaChart,
   CartesianGrid,
+  Legend,
   ResponsiveContainer,
   Tooltip as RechartsTooltip,
   XAxis,
@@ -24,6 +25,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CaseAnalysisResultsSummary } from "@/components/CaseAnalysisResultsSummary";
+import { StageLoader } from "@/components/StageLoader";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Progress } from "@/components/ui/progress";
 
@@ -44,12 +46,11 @@ import type { EvidenceBundle } from "@/lib/forensic/evidence-schema";
 import type { RppgAcquisitionResult } from "@/lib/forensic/rppg-observation";
 import type { RppgProcessingResult } from "@/lib/forensic/rppg-processing";
 import type { FaceSamplingResult } from "@/lib/forensic/face-observation";
+import type { SavedEvidenceSummary } from "@/lib/vault-storage";
 import { formatNumber, formatTimestamp, type SupportedLanguage } from "@/lib/preferences";
 import { hasPermission, type UserRole } from "@/lib/rbac";
-import {
-  RELATIONAL_WORKFLOW_WRITES_AVAILABLE,
-  WORKFLOW_PERSISTENCE_BLOCKED_MESSAGE,
-} from "@/lib/workflow-persistence";
+const WORKFLOW_PERSISTENCE_BLOCKED_MESSAGE =
+  "Relational workflow writes are currently disabled." as const;
 import { workspaceText, type WorkspaceCopyKey } from "@/lib/workspace-copy";
 
 const STAGE_LABEL_KEYS: Record<ForensicProgressStage, WorkspaceCopyKey> = {
@@ -66,19 +67,23 @@ const STAGE_LABEL_KEYS: Record<ForensicProgressStage, WorkspaceCopyKey> = {
 
 export function ForensicAnalyzerPanel({
   savedReport,
+  savedEvidenceSummary = null,
   legacyReportNeedsReview,
   role,
   language,
   timezone,
+  relationalWritesAvailable = true,
   onSaveReport,
   onSelectedLocalFile,
   onSessionAnalysisChange,
 }: {
   savedReport: ForensicAnalysisReport | null;
+  savedEvidenceSummary?: SavedEvidenceSummary | null;
   legacyReportNeedsReview: boolean;
   role: UserRole;
   language: SupportedLanguage;
   timezone: string;
+  relationalWritesAvailable?: boolean;
   onSaveReport: (report: ForensicAnalysisReport) => Promise<void>;
   onSelectedLocalFile?: (file: File | null) => void;
   onSessionAnalysisChange?: (session: {
@@ -95,9 +100,13 @@ export function ForensicAnalyzerPanel({
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [reportSaveState, setReportSaveState] = useState<"idle" | "saving" | "saved" | "error">(
+    "idle",
+  );
   const [stage, setStage] = useState<ForensicProgressStage>("INSPECTING_FILE");
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState("");
+  const [previewError, setPreviewError] = useState(false);
   const [faceSampling, setFaceSampling] = useState<FaceSamplingResult | null>(null);
   const [faceEvidenceBundle, setFaceEvidenceBundle] = useState<EvidenceBundle | null>(null);
   const [rppgAcquisition, setRppgAcquisition] = useState<RppgAcquisitionResult | null>(null);
@@ -156,8 +165,10 @@ export function ForensicAnalyzerPanel({
       mountedRef.current && runIdRef.current === runId && !controller.signal.aborted;
 
     setError("");
+    setPreviewError(false);
     setSelectedFile(file);
     setActiveReport(null);
+    setReportSaveState("idle");
     setFaceSampling(null);
     setFaceEvidenceBundle(null);
     setRppgAcquisition(null);
@@ -244,7 +255,9 @@ export function ForensicAnalyzerPanel({
         rppgProcessing: null,
       });
       setError(msg);
-      toast.error(msg);
+      const toastSummary =
+        msg.length > 140 ? `${msg.slice(0, 120).trimEnd()}… See details below.` : msg;
+      toast.error(toastSummary);
     } finally {
       if (mountedRef.current && runIdRef.current === runId) {
         if (abortControllerRef.current === controller) {
@@ -280,12 +293,14 @@ export function ForensicAnalyzerPanel({
     setRunning(false);
     setSelectedFile(null);
     setActiveReport(null);
+    setReportSaveState("idle");
     setFaceSampling(null);
     setFaceEvidenceBundle(null);
     setRppgAcquisition(null);
     setRppgProcessing(null);
     setProgress(0);
     setError("");
+    setPreviewError(false);
     onSelectedLocalFile?.(null);
     onSessionAnalysisChange?.({
       report: null,
@@ -298,15 +313,18 @@ export function ForensicAnalyzerPanel({
 
   async function handleSaveToCase() {
     if (!displayReport) return;
-    if (!RELATIONAL_WORKFLOW_WRITES_AVAILABLE) {
-      toast.error(text(WORKFLOW_PERSISTENCE_BLOCKED_MESSAGE));
+    if (!relationalWritesAvailable) {
+      toast.error(WORKFLOW_PERSISTENCE_BLOCKED_MESSAGE);
       return;
     }
     setSaving(true);
+    setReportSaveState("saving");
     try {
       await onSaveReport(displayReport);
+      setReportSaveState("saved");
       toast.success(text("Forensic report saved to case vault (raw media kept on-device)."));
     } catch (err) {
+      setReportSaveState("error");
       toast.error(err instanceof Error ? err.message : text("Could not save forensic report."));
     } finally {
       setSaving(false);
@@ -322,6 +340,7 @@ export function ForensicAnalyzerPanel({
     setSelectedFile(null);
     onSelectedLocalFile?.(null);
     setActiveReport(result.report);
+    setReportSaveState("idle");
     setFaceSampling(result.faceSampling);
     setFaceEvidenceBundle(result.evidenceBundle);
     setRppgAcquisition(null);
@@ -398,8 +417,8 @@ export function ForensicAnalyzerPanel({
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90">
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <label className="inline-flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90">
                 <Upload className="size-4" aria-hidden="true" />
                 <span>{text("Analyze local media")}</span>
                 <input
@@ -449,7 +468,7 @@ export function ForensicAnalyzerPanel({
             </div>
           )}
 
-          {previewUrl && (
+          {previewUrl && !error && !previewError && (
             <div className="mt-4 overflow-hidden rounded-lg border border-border bg-black">
               <video
                 ref={previewVideoRef}
@@ -458,6 +477,7 @@ export function ForensicAnalyzerPanel({
                 muted
                 playsInline
                 preload="metadata"
+                onError={() => setPreviewError(true)}
                 className="mx-auto max-h-[28rem] w-full"
                 aria-label={text("Local media preview")}
               />
@@ -468,20 +488,32 @@ export function ForensicAnalyzerPanel({
               </p>
             </div>
           )}
+          {previewUrl && previewError && !error && (
+            <div
+              className="mt-4 rounded-lg border border-border bg-muted/30 px-4 py-3 text-xs text-muted-foreground"
+              role="status"
+            >
+              {language === "es"
+                ? "La vista previa local no está disponible para este formato o códec en este navegador."
+                : "Local preview unavailable for this file format or codec in this browser."}
+            </div>
+          )}
 
           {running && (
-            <div className="mt-5 space-y-2.5 rounded-lg border border-primary/25 bg-primary/5 p-4">
-              <div className="flex items-center justify-between gap-3 text-xs" role="status">
-                <span className="flex items-center gap-2 font-medium text-foreground">
-                  <LoaderCircle className="size-4 animate-spin text-primary" aria-hidden="true" />
-                  {text(STAGE_LABEL_KEYS[stage])}
+            <div className="mt-5 space-y-3 rounded-xl border border-primary/25 bg-card p-3 sm:p-4">
+              <StageLoader stage={stage} labelOverride={text(STAGE_LABEL_KEYS[stage])} />
+              <div className="flex items-center justify-between gap-3 px-1 text-xs">
+                <span className="font-medium text-muted-foreground">
+                  {language === "es" ? "Análisis local en navegador" : "Browser-local analysis"}
                 </span>
                 <span className="font-mono text-primary tabular-nums">{progress}%</span>
               </div>
               <Progress value={progress} aria-label={text("Forensic analysis progress")} />
-              <Button type="button" size="sm" variant="outline" onClick={clearSelection}>
-                {text("Cancel analysis")}
-              </Button>
+              <div className="flex justify-end">
+                <Button type="button" size="sm" variant="outline" onClick={clearSelection}>
+                  {text("Cancel analysis")}
+                </Button>
+              </div>
             </div>
           )}
 
@@ -512,6 +544,36 @@ export function ForensicAnalyzerPanel({
                   })}
                 </Badge>
                 <Badge variant="secondary">{displayReport.interpretation.outcome}</Badge>
+                {activeReport ? (
+                  <Badge
+                    variant="outline"
+                    className={
+                      !relationalWritesAvailable
+                        ? "border-chart-2/40 text-chart-2"
+                        : reportSaveState === "saved"
+                          ? "border-chart-1/40 text-chart-1"
+                          : reportSaveState === "error"
+                            ? "border-destructive/40 text-destructive"
+                            : "text-muted-foreground"
+                    }
+                  >
+                    {!relationalWritesAvailable
+                      ? "Browser memory only (read-only)"
+                      : reportSaveState === "saved"
+                        ? "Saved to PostgreSQL (metadata only)"
+                        : reportSaveState === "saving"
+                          ? "Saving to PostgreSQL…"
+                          : reportSaveState === "error"
+                            ? "Save failed — retry"
+                            : "Browser memory (unsaved)"}
+                  </Badge>
+                ) : (
+                  <Badge variant="outline" className="border-chart-1/40 text-chart-1">
+                    {relationalWritesAvailable
+                      ? "Loaded from PostgreSQL (metadata only)"
+                      : "Saved report"}
+                  </Badge>
+                )}
               </div>
               <h3 className="text-2xl font-semibold">{text("Exploratory measurements only")}</h3>
               <p className="max-w-3xl text-sm leading-6 text-muted-foreground">
@@ -523,12 +585,23 @@ export function ForensicAnalyzerPanel({
                 SHA-256: {displayReport.sha256} · Analyzed{" "}
                 {formatTimestamp(displayReport.analyzedAt, { language, timezone })}
               </p>
+              {!activeReport && savedEvidenceSummary && savedEvidenceSummary.totalRecords > 0 && (
+                <p className="text-[11px] text-muted-foreground">
+                  Persisted evidence metadata ({savedEvidenceSummary.schemaVersion}):{" "}
+                  {savedEvidenceSummary.totalRecords} records ({savedEvidenceSummary.availableCount}{" "}
+                  available, {savedEvidenceSummary.insufficientQualityCount} insufficient quality,{" "}
+                  {savedEvidenceSummary.inconclusiveCount} inconclusive,{" "}
+                  {savedEvidenceSummary.unavailableCount} unavailable) ·{" "}
+                  {savedEvidenceSummary.ruleTracesCount} rule trace(s). Raw media and decoded
+                  buffers remain browser-local only.
+                </p>
+              )}
             </div>
 
             {activeReport && (
               <Button
                 type="button"
-                disabled={saving || !RELATIONAL_WORKFLOW_WRITES_AVAILABLE}
+                disabled={saving || !relationalWritesAvailable}
                 onClick={() => void handleSaveToCase()}
                 className="shrink-0"
               >
@@ -541,12 +614,12 @@ export function ForensicAnalyzerPanel({
               </Button>
             )}
           </div>
-          {!RELATIONAL_WORKFLOW_WRITES_AVAILABLE && activeReport && (
+          {!relationalWritesAvailable && activeReport && (
             <p
               className="rounded-md border border-chart-2/35 bg-chart-2/10 p-3 text-xs leading-5 text-foreground"
               role="status"
             >
-              {text(WORKFLOW_PERSISTENCE_BLOCKED_MESSAGE)}{" "}
+              {WORKFLOW_PERSISTENCE_BLOCKED_MESSAGE}{" "}
               {text(
                 "Raw media previews and decoded frame/audio buffers stay browser-local and are released on clear, case switch, or unload; this completed report and evidence bundle exist in browser session memory only until downloaded as PDF or JSON (no retention duration or remote deletion schedule applies).",
               )}
@@ -814,15 +887,33 @@ export function ForensicAnalyzerPanel({
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart
                   data={displayReport.timeline}
-                  margin={{ top: 8, right: 12, left: -16, bottom: 0 }}
+                  margin={{ top: 8, right: 12, left: -8, bottom: 16 }}
                 >
                   <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
                   <XAxis
                     dataKey="sampleIndex"
                     tickFormatter={(v) => `W${v}`}
                     tick={{ fontSize: 11 }}
+                    label={{
+                      value: text("Window"),
+                      position: "insideBottom",
+                      offset: -8,
+                      fontSize: 10,
+                      fill: "var(--muted-foreground)",
+                    }}
                   />
-                  <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
+                  <YAxis
+                    domain={[0, 100]}
+                    tick={{ fontSize: 11 }}
+                    label={{
+                      value: "0–100",
+                      angle: -90,
+                      position: "insideLeft",
+                      offset: 16,
+                      fontSize: 10,
+                      fill: "var(--muted-foreground)",
+                    }}
+                  />
                   <RechartsTooltip
                     contentStyle={{
                       backgroundColor: "var(--popover)",
@@ -831,6 +922,7 @@ export function ForensicAnalyzerPanel({
                       fontSize: "12px",
                     }}
                   />
+                  <Legend wrapperStyle={{ fontSize: "11px", paddingTop: "4px" }} />
                   <Area
                     type="monotone"
                     dataKey="audioEnergy"
@@ -839,6 +931,7 @@ export function ForensicAnalyzerPanel({
                     fill="var(--chart-1)"
                     fillOpacity={0.18}
                     strokeWidth={2}
+                    connectNulls={false}
                   />
                   <Area
                     type="monotone"
@@ -848,6 +941,7 @@ export function ForensicAnalyzerPanel({
                     fill="var(--chart-4)"
                     fillOpacity={0.1}
                     strokeWidth={1.5}
+                    connectNulls={false}
                   />
                 </AreaChart>
               </ResponsiveContainer>

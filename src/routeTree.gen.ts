@@ -19,8 +19,12 @@ import { Route as AuthenticatedDashboardRouteImport } from './routes/_authentica
 import { Route as AuthenticatedProfileRouteImport } from './routes/_authenticated.profile'
 import { Route as AuthenticatedRetentionRouteImport } from './routes/_authenticated.retention'
 import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticated.settings'
+import { Route as ApiHealthRouteImport } from './routes/api.health'
 import { Route as AuthCallbackRouteImport } from './routes/auth_.callback'
 import { Route as AuthenticatedCasesCaseIdRouteImport } from './routes/_authenticated.cases_.$caseId'
+import { Route as ApiAuthSplatRouteImport } from './routes/api.auth.$'
+import { Route as ApiCronJobsRouteImport } from './routes/api.cron.jobs'
+import { Route as ApiVaultArtifactRouteImport } from './routes/api.vault.artifact'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -71,6 +75,11 @@ const AuthenticatedSettingsRoute = AuthenticatedSettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const ApiHealthRoute = ApiHealthRouteImport.update({
+  id: '/api/health',
+  path: '/api/health',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AuthCallbackRoute = AuthCallbackRouteImport.update({
   id: '/auth_/callback',
   path: '/auth/callback',
@@ -82,6 +91,21 @@ const AuthenticatedCasesCaseIdRoute =
     path: '/cases/$caseId',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
+  id: '/api/auth/$',
+  path: '/api/auth/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCronJobsRoute = ApiCronJobsRouteImport.update({
+  id: '/api/cron/jobs',
+  path: '/api/cron/jobs',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiVaultArtifactRoute = ApiVaultArtifactRouteImport.update({
+  id: '/api/vault/artifact',
+  path: '/api/vault/artifact',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -93,8 +117,12 @@ export interface FileRoutesByFullPath {
   '/profile': typeof AuthenticatedProfileRoute
   '/retention': typeof AuthenticatedRetentionRoute
   '/settings': typeof AuthenticatedSettingsRoute
+  '/api/health': typeof ApiHealthRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/cases/$caseId': typeof AuthenticatedCasesCaseIdRoute
+  '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/cron/jobs': typeof ApiCronJobsRoute
+  '/api/vault/artifact': typeof ApiVaultArtifactRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -106,8 +134,12 @@ export interface FileRoutesByTo {
   '/profile': typeof AuthenticatedProfileRoute
   '/retention': typeof AuthenticatedRetentionRoute
   '/settings': typeof AuthenticatedSettingsRoute
+  '/api/health': typeof ApiHealthRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/cases/$caseId': typeof AuthenticatedCasesCaseIdRoute
+  '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/cron/jobs': typeof ApiCronJobsRoute
+  '/api/vault/artifact': typeof ApiVaultArtifactRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -121,8 +153,12 @@ export interface FileRoutesById {
   '/_authenticated/profile': typeof AuthenticatedProfileRoute
   '/_authenticated/retention': typeof AuthenticatedRetentionRoute
   '/_authenticated/settings': typeof AuthenticatedSettingsRoute
+  '/api/health': typeof ApiHealthRoute
   '/auth_/callback': typeof AuthCallbackRoute
   '/_authenticated/cases_/$caseId': typeof AuthenticatedCasesCaseIdRoute
+  '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/cron/jobs': typeof ApiCronJobsRoute
+  '/api/vault/artifact': typeof ApiVaultArtifactRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -136,8 +172,12 @@ export interface FileRouteTypes {
     | '/profile'
     | '/retention'
     | '/settings'
+    | '/api/health'
     | '/auth/callback'
     | '/cases/$caseId'
+    | '/api/auth/$'
+    | '/api/cron/jobs'
+    | '/api/vault/artifact'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -149,8 +189,12 @@ export interface FileRouteTypes {
     | '/profile'
     | '/retention'
     | '/settings'
+    | '/api/health'
     | '/auth/callback'
     | '/cases/$caseId'
+    | '/api/auth/$'
+    | '/api/cron/jobs'
+    | '/api/vault/artifact'
   id:
     | '__root__'
     | '/'
@@ -163,8 +207,12 @@ export interface FileRouteTypes {
     | '/_authenticated/profile'
     | '/_authenticated/retention'
     | '/_authenticated/settings'
+    | '/api/health'
     | '/auth_/callback'
     | '/_authenticated/cases_/$caseId'
+    | '/api/auth/$'
+    | '/api/cron/jobs'
+    | '/api/vault/artifact'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -173,7 +221,11 @@ export interface RootRouteChildren {
   AuthRoute: typeof AuthRoute
   ForgotPasswordRoute: typeof ForgotPasswordRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
+  ApiHealthRoute: typeof ApiHealthRoute
   AuthCallbackRoute: typeof AuthCallbackRoute
+  ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiCronJobsRoute: typeof ApiCronJobsRoute
+  ApiVaultArtifactRoute: typeof ApiVaultArtifactRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -248,6 +300,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSettingsRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/api/health': {
+      id: '/api/health'
+      path: '/api/health'
+      fullPath: '/api/health'
+      preLoaderRoute: typeof ApiHealthRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/auth_/callback': {
       id: '/auth_/callback'
       path: '/auth/callback'
@@ -261,6 +320,27 @@ declare module '@tanstack/react-router' {
       fullPath: '/cases/$caseId'
       preLoaderRoute: typeof AuthenticatedCasesCaseIdRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/api/auth/$': {
+      id: '/api/auth/$'
+      path: '/api/auth/$'
+      fullPath: '/api/auth/$'
+      preLoaderRoute: typeof ApiAuthSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/cron/jobs': {
+      id: '/api/cron/jobs'
+      path: '/api/cron/jobs'
+      fullPath: '/api/cron/jobs'
+      preLoaderRoute: typeof ApiCronJobsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/vault/artifact': {
+      id: '/api/vault/artifact'
+      path: '/api/vault/artifact'
+      fullPath: '/api/vault/artifact'
+      preLoaderRoute: typeof ApiVaultArtifactRouteImport
+      parentRoute: typeof rootRouteImport
     }
   }
 }
@@ -292,7 +372,11 @@ const rootRouteChildren: RootRouteChildren = {
   AuthRoute: AuthRoute,
   ForgotPasswordRoute: ForgotPasswordRoute,
   ResetPasswordRoute: ResetPasswordRoute,
+  ApiHealthRoute: ApiHealthRoute,
   AuthCallbackRoute: AuthCallbackRoute,
+  ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiCronJobsRoute: ApiCronJobsRoute,
+  ApiVaultArtifactRoute: ApiVaultArtifactRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

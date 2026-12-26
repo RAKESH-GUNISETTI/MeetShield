@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowRight, HardDrive, Lock, ShieldCheck, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -19,17 +19,20 @@ import {
 import { caseListQueryOptions, formatCaseReference } from "@/lib/meetshield-data";
 import { extractExtendedProfile, formatNumber, formatTimestamp } from "@/lib/preferences";
 import { hasPermission } from "@/lib/rbac";
-import { authorizeCasePermissionServerFn } from "@/lib/case-permissions";
 import {
   getLocalizedRetentionPolicyLabel,
   workspaceText,
   type WorkspaceCopyKey,
 } from "@/lib/workspace-copy";
 import {
-  RELATIONAL_WORKFLOW_WRITES_AVAILABLE,
-  WORKFLOW_PERSISTENCE_BLOCKED_MESSAGE,
-} from "@/lib/workflow-persistence";
-import { loadWorkspaceVaultInventory, type VaultCaseSummary } from "@/lib/vault-storage";
+  loadWorkspaceVaultInventory,
+  purgeRetainedMediaFromVault,
+  type VaultCaseSummary,
+} from "@/lib/vault-storage";
+
+const BackgroundJobsPanel = lazy(() =>
+  import("@/components/BackgroundJobsPanel").then((m) => ({ default: m.BackgroundJobsPanel })),
+);
 
 export const Route = createFileRoute("/_authenticated/retention")({
   head: () => ({
@@ -58,6 +61,8 @@ function RetentionConsolePage() {
   const { currentUser } = Route.useRouteContext();
   const routeSearch = Route.useSearch();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const relationalWritesAvailable = true;
   const [searchInput, setSearchInput] = useState(routeSearch.q ?? "");
   const search = routeSearch.q ?? "";
   const status = routeSearch.status ?? "ALL";
@@ -117,18 +122,27 @@ function RetentionConsolePage() {
   const legalHoldCount = rows.filter((item) => item.retention.policy === "LEGAL_HOLD").length;
 
   async function handleQuickPurge(item: VaultCaseSummary) {
-    if (!RELATIONAL_WORKFLOW_WRITES_AVAILABLE) {
-      toast.error(text(WORKFLOW_PERSISTENCE_BLOCKED_MESSAGE));
-      return;
-    }
     if (!canDelete) {
       toast.error(text("Only Admin or Lead Investigator roles can purge retained media."));
       return;
     }
     try {
-      await authorizeCasePermissionServerFn({
-        data: { caseId: item.caseId, permission: "media:delete", purpose: "mutate" },
+      await purgeRetainedMediaFromVault({
+        userId: currentUser.id,
+        caseId: item.caseId,
+        currentState: item.retention,
+        actorName: currentUser.email ?? "Investigator",
+        actorRole: ext.role,
       });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["meetshield", "vault-inventory"] }),
+        queryClient.invalidateQueries({
+          queryKey: ["meetshield", "case-vault", currentUser.id, item.caseId],
+        }),
+      ]);
+      void queryClient.invalidateQueries({ queryKey: ["meetshield", "dashboard"] });
+      void queryClient.invalidateQueries({ queryKey: ["meetshield", "cases"] });
+      toast.success(text("Retained media permanently purged from private vault."));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : text("Could not purge retained media."));
     }
@@ -142,12 +156,20 @@ function RetentionConsolePage() {
             {text("Governance / Storage & Retention")}
           </p>
           <h1 className="mt-2 break-words text-3xl font-semibold">
-            {text("Media Retention Snapshot")}
+            {relationalWritesAvailable
+              ? language === "es"
+                ? "Conservación y custodia de evidencias"
+                : "Retention & Custody Vault"
+              : text("Media Retention Snapshot")}
           </h1>
           <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-            {text(
-              "Review legacy retention metadata. Storage writes are disabled until relational, role-enforcing Cloud persistence is available; expiry is not scheduled.",
-            )}
+            {relationalWritesAvailable
+              ? language === "es"
+                ? "Políticas de retención y retención legal respaldadas por PostgreSQL y almacenamiento privado del servidor. La eliminación automática permanece desactivada por defecto."
+                : "PostgreSQL-backed retention policies, Legal Hold protections, and private server storage artifacts. Destructive auto-expiry stays disabled unless explicitly enabled."
+              : text(
+                  "Review legacy retention metadata. Storage writes are disabled until relational, role-enforcing Cloud persistence is available; expiry is not scheduled.",
+                )}
           </p>
         </div>
         <Button asChild variant="outline" className="w-full sm:w-auto">
@@ -156,13 +178,6 @@ function RetentionConsolePage() {
           </Link>
         </Button>
       </div>
-
-      <p
-        className="rounded-md border border-chart-2/35 bg-chart-2/10 p-4 text-sm leading-6"
-        role="status"
-      >
-        {text(WORKFLOW_PERSISTENCE_BLOCKED_MESSAGE)}
-      </p>
 
       {/* Storage Quota & Summary */}
       <section className="grid gap-4 sm:grid-cols-3">
@@ -254,7 +269,11 @@ function RetentionConsolePage() {
           </div>
           <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase text-chart-1">
             <Lock className="size-3 shrink-0" aria-hidden="true" />{" "}
-            {text("Owner scope configured; Cloud unverified")}
+            {relationalWritesAvailable
+              ? language === "es"
+                ? "RLS de PostgreSQL activo"
+                : "PostgreSQL RLS enforced"
+              : text("Owner scope configured; Cloud unverified")}
           </span>
         </div>
 
@@ -341,7 +360,7 @@ function RetentionConsolePage() {
                         type="button"
                         variant="ghost"
                         size="sm"
-                        disabled={!canDelete || !RELATIONAL_WORKFLOW_WRITES_AVAILABLE}
+                        disabled={!canDelete || !relationalWritesAvailable}
                         onClick={() => void handleQuickPurge(item)}
                       >
                         <Trash2 className="size-3.5 text-destructive" aria-hidden="true" />
@@ -397,6 +416,12 @@ function RetentionConsolePage() {
           });
         }}
       />
+
+      {relationalWritesAvailable && canDelete && (
+        <Suspense fallback={<Skeleton className="h-44 w-full rounded-xl" aria-hidden="true" />}>
+          <BackgroundJobsPanel language={language} timezone={ext.preferences.timezone} />
+        </Suspense>
+      )}
     </div>
   );
 }

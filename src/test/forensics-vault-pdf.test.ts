@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import {
   parseForensicAnalysisReport,
@@ -7,28 +7,7 @@ import {
 } from "@/lib/forensic-engine";
 import { EvidenceBundleSchema } from "@/lib/forensic/evidence-schema";
 import { generateForensicPdfBlob } from "@/lib/pdf-report";
-import {
-  appendVaultAuditEntry,
-  computeExpiryIso,
-  loadCaseVaultBundle,
-  nextCaseStatusForDecision,
-  purgeRetainedMediaFromVault,
-  recordReviewDecisionInVault,
-  updateRetentionPolicyInVault,
-} from "@/lib/vault-storage";
-
-const storageMock = vi.hoisted(() => ({
-  download: vi.fn(),
-  remove: vi.fn(),
-}));
-
-vi.mock("@/integrations/supabase/client", () => ({
-  supabase: {
-    storage: {
-      from: () => storageMock,
-    },
-  },
-}));
+import { computeExpiryIso, nextCaseStatusForDecision } from "@/lib/vault-storage";
 
 describe("Signal sampling, retention expiry, and PDF dossier generation", () => {
   it("rejects undecodable media instead of returning fallback measurements", async () => {
@@ -219,100 +198,12 @@ describe("Signal sampling, retention expiry, and PDF dossier generation", () => 
       reader.readAsArrayBuffer(blob);
     });
     const pdfSource = new TextDecoder().decode(new Uint8Array(pdfSourceBuffer));
-    expect(pdfSource).toContain("not a chain-of-custody record");
-    expect(pdfSource).toContain("tamper-evident.");
-    expect(pdfSource).toContain("No chain-of-custody guarantee");
-    expect(pdfSource).not.toContain("Append-Only Vault Audit Log");
+    expect(pdfSource).toContain("point-in-time snapshot");
+    expect(pdfSource).toContain("PostgreSQL");
+    expect(pdfSource).toContain("SHA-256");
+    expect(pdfSource).toContain("append-only audit");
     const pdfPrefix = new TextDecoder().decode(new Uint8Array(pdfSourceBuffer.slice(0, 5)));
     expect(pdfPrefix).toBe("%PDF-");
-  });
-
-  it("fails closed for workflow writes without relational Cloud persistence", async () => {
-    const caseId = "11111111-1111-1111-1111-111111111111";
-    const currentState = {
-      policy: "ZERO_RETENTION" as const,
-      legalHoldReason: "",
-      expiresAt: null,
-      retainedMediaPath: "user/case/media.mp4",
-      retainedMediaName: "media.mp4",
-      retainedMediaBytes: 10,
-      retainedMediaSha256: null,
-      scanStatus: "CLEAN" as const,
-      updatedAt: "2026-01-01T00:00:00.000Z",
-      autoPurgedAt: null,
-    };
-
-    await expect(
-      recordReviewDecisionInVault({
-        userId: "user-id",
-        caseId,
-        decision: "APPROVE",
-        comment: "",
-        reasonCode: "REVIEWER_ASSESSMENT",
-        previousStatus: "OPEN",
-        reviewerName: "Untrusted Name",
-        reviewerRole: "ADMIN",
-        reportSha256: null,
-      }),
-    ).rejects.toThrow(/relational workflow tables/i);
-    await expect(
-      updateRetentionPolicyInVault({
-        userId: "user-id",
-        caseId,
-        policy: "30_DAYS",
-        currentState,
-        actorName: "Untrusted Name",
-        actorRole: "ADMIN",
-      }),
-    ).rejects.toThrow(/relational workflow tables/i);
-    await expect(
-      purgeRetainedMediaFromVault({
-        userId: "user-id",
-        caseId,
-        currentState,
-        actorName: "Untrusted Name",
-        actorRole: "ADMIN",
-      }),
-    ).rejects.toThrow(/relational workflow tables/i);
-    await expect(
-      appendVaultAuditEntry("user-id", caseId, {
-        action: "review.decided",
-        actorId: "forged-actor",
-        actorName: "Untrusted Name",
-        actorRole: "ADMIN",
-        summary: "Forged event",
-        metadata: {},
-      }),
-    ).rejects.toThrow(/relational workflow tables/i);
-    expect(storageMock.remove).not.toHaveBeenCalled();
-  });
-
-  it("does not claim or perform expiry deletion when reading a legacy expired policy", async () => {
-    const expiredRetention = {
-      policy: "30_DAYS",
-      legalHoldReason: "",
-      expiresAt: "2020-01-01T00:00:00.000Z",
-      retainedMediaPath: "user-id/case-id/media/expired.mp4",
-      retainedMediaName: "expired.mp4",
-      retainedMediaBytes: 10,
-      retainedMediaSha256: null,
-      scanStatus: "CLEAN",
-      updatedAt: "2019-12-01T00:00:00.000Z",
-      autoPurgedAt: null,
-    };
-    storageMock.download.mockImplementation(async (path: string) => {
-      if (path.endsWith("retention-policy.json")) {
-        return { data: { text: async () => JSON.stringify(expiredRetention) }, error: null };
-      }
-      return { data: null, error: { statusCode: "404", message: "Not found" } };
-    });
-
-    const bundle = await loadCaseVaultBundle("user-id", "case-id");
-
-    expect(bundle.retention.retainedMediaPath).toBe("user-id/case-id/media/expired.mp4");
-    expect(bundle.retention.autoPurgedAt).toBeNull();
-    expect(storageMock.remove).not.toHaveBeenCalled();
-    storageMock.download.mockReset();
   });
 
   it("includes browser-session report and meetshield-evidence-v1 counts without overlapping timeline timestamps", async () => {

@@ -1,0 +1,22 @@
+-- DISPOSABLE DEVELOPMENT / TEST RESET ONLY. Never run against production data.
+DROP TABLE IF EXISTS public.import_reconciliation_runs CASCADE;
+DROP TABLE IF EXISTS public.background_jobs CASCADE;
+DROP TABLE IF EXISTS public.media_assets CASCADE;
+DROP TABLE IF EXISTS public.audit_events CASCADE;
+DROP TABLE IF EXISTS public.retention_policies CASCADE;
+DROP TABLE IF EXISTS public.review_decisions CASCADE;
+DROP TABLE IF EXISTS public.evidence_metadata_records CASCADE;
+DROP TABLE IF EXISTS public.forensic_reports CASCADE;
+DROP TABLE IF EXISTS public.cases CASCADE;
+DROP TABLE IF EXISTS public.profiles CASCADE;
+DROP TABLE IF EXISTS public."verification" CASCADE;
+DROP TABLE IF EXISTS public."account" CASCADE;
+DROP TABLE IF EXISTS public."session" CASCADE;
+DROP TABLE IF EXISTS public."user" CASCADE;
+DROP TABLE IF EXISTS public.schema_migrations CASCADE;
+DROP FUNCTION IF EXISTS public.meetshield_prevent_audit_mutation() CASCADE;
+DROP FUNCTION IF EXISTS public.meetshield_protect_case_status() CASCADE;
+DROP FUNCTION IF EXISTS public.meetshield_protect_user_role() CASCADE;
+DROP FUNCTION IF EXISTS public.meetshield_touch_updated_at() CASCADE;
+DROP FUNCTION IF EXISTS public.meetshield_current_user_role() CASCADE;
+DROP FUNCTION IF EXISTS public.meetshield_current_user_id() CASCADE;

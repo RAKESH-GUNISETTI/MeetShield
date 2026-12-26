@@ -1,3 +1,11 @@
+import {
+  classifyChallengePrompt,
+  createNotPerformedAssessment,
+  type ChallengeActionVerificationStatus,
+  type ChallengeAssessmentResult,
+  type ChallengeAssessmentSummary,
+  type ChallengePromptKind,
+} from "@/lib/challenge-assessment";
 import type { SupportedLanguage } from "@/lib/preferences";
 import { workspaceText, type WorkspaceCopyKey } from "@/lib/workspace-copy";
 
@@ -5,17 +13,23 @@ export type ChallengePrompt = {
   id: string;
   nonce: string;
   instruction: string;
+  promptKind?: ChallengePromptKind | undefined;
   durationSec: number;
   createdAt: string;
   expiresAt: string;
   completed: boolean;
+  caseId?: string | undefined;
+  sessionId?: string | undefined;
 };
 
 export type ChallengeCaptureMetadata = {
   schemaVersion: "meetshield-challenge-v1";
   challengeId: string;
   nonce: string;
+  caseId: string | null;
+  sessionId: string | null;
   prompt: string;
+  promptKind: ChallengePromptKind;
   createdAt: string;
   expiresAt: string;
   recordedAt: string;
@@ -24,7 +38,10 @@ export type ChallengeCaptureMetadata = {
   /** Browser monotonic recorder interval, not independently decoded media duration. */
   recordedDurationSec: number;
   recordedDurationBasis: "BROWSER_MONOTONIC_CAPTURE_INTERVAL";
-  actionVerificationStatus: "NOT_PERFORMED";
+  actionVerificationStatus: ChallengeActionVerificationStatus;
+  actionAssessmentReason: string;
+  actionAssessmentSummary: ChallengeAssessmentSummary;
+  replayProtected: true;
   mediaMimeType: string;
   mediaBytes: number;
   sha256: string;
@@ -32,11 +49,42 @@ export type ChallengeCaptureMetadata = {
   interpretation: "NO_AUTHENTICITY_OR_IDENTITY_INFERENCE";
 };
 
+export class ChallengeReplayError extends Error {
+  constructor(message = "Challenge nonce has already been used and cannot be replayed.") {
+    super(message);
+    this.name = "ChallengeReplayError";
+  }
+}
+
+export class ChallengeReplayGuard {
+  private readonly usedNonces = new Set<string>();
+
+  hasUsed(nonce: string): boolean {
+    return this.usedNonces.has(nonce);
+  }
+
+  consume(nonce: string): void {
+    if (!nonce || this.usedNonces.has(nonce)) {
+      throw new ChallengeReplayError();
+    }
+    this.usedNonces.add(nonce);
+  }
+}
+
 const PROMPTS = [
-  "Face the camera and state: “MeetShield local verification response.”",
-  "Turn slowly toward the left, then toward the right.",
-  "Count aloud from one through five while facing the camera.",
-] as const satisfies readonly WorkspaceCopyKey[];
+  {
+    key: "Face the camera and state: “MeetShield local verification response.”",
+    kind: "SPOKEN_PHRASE",
+  },
+  {
+    key: "Turn slowly toward the left, then toward the right.",
+    kind: "HEAD_TURN_LEFT_RIGHT",
+  },
+  {
+    key: "Count aloud from one through five while facing the camera.",
+    kind: "COUNT_ALOUD",
+  },
+] as const satisfies readonly { key: WorkspaceCopyKey; kind: ChallengePromptKind }[];
 
 function getSecureCrypto(): Crypto {
   if (typeof globalThis.crypto === "undefined" || !globalThis.crypto.getRandomValues) {
@@ -71,19 +119,23 @@ export function createChallengePrompt(
   now = new Date(),
   ttlSec = 300,
   language: SupportedLanguage = "en",
+  binding?: { caseId?: string | undefined; sessionId?: string | undefined },
 ): ChallengePrompt {
   const promptIndex = secureRandomIndex(PROMPTS.length);
   const nonce = createNonce();
   const createdAt = now.toISOString();
-  const instruction = PROMPTS[promptIndex] ?? PROMPTS[0];
+  const selected = PROMPTS[promptIndex] ?? PROMPTS[0];
   return {
     id: `CH-${nonce.slice(0, 8).toUpperCase()}`,
     nonce,
-    instruction: workspaceText(language, instruction),
+    instruction: workspaceText(language, selected.key),
+    promptKind: selected.kind,
     durationSec: 10,
     createdAt,
     expiresAt: new Date(now.getTime() + ttlSec * 1000).toISOString(),
     completed: false,
+    ...(binding?.caseId ? { caseId: binding.caseId } : {}),
+    ...(binding?.sessionId ? { sessionId: binding.sessionId } : {}),
   };
 }
 
@@ -117,16 +169,22 @@ export function buildChallengeCaptureMetadata(
   sha256: string,
   recordedDurationSec: number,
   recordedAt = new Date(),
+  assessment?: ChallengeAssessmentResult,
 ): ChallengeCaptureMetadata {
   if (!Number.isFinite(recordedDurationSec) || recordedDurationSec < 0) {
     throw new Error("Recorded challenge duration must be a finite non-negative value.");
   }
+  const promptKind = classifyChallengePrompt(prompt.promptKind, prompt.instruction);
+  const resolvedAssessment = assessment ?? createNotPerformedAssessment(promptKind);
 
   return {
     schemaVersion: "meetshield-challenge-v1",
     challengeId: prompt.id,
     nonce: prompt.nonce,
+    caseId: prompt.caseId ?? null,
+    sessionId: prompt.sessionId ?? null,
     prompt: prompt.instruction,
+    promptKind,
     createdAt: prompt.createdAt,
     expiresAt: prompt.expiresAt,
     recordedAt: recordedAt.toISOString(),
@@ -134,7 +192,10 @@ export function buildChallengeCaptureMetadata(
     requestedDurationSec: prompt.durationSec,
     recordedDurationSec,
     recordedDurationBasis: "BROWSER_MONOTONIC_CAPTURE_INTERVAL",
-    actionVerificationStatus: "NOT_PERFORMED",
+    actionVerificationStatus: resolvedAssessment.status,
+    actionAssessmentReason: resolvedAssessment.reason,
+    actionAssessmentSummary: resolvedAssessment.summary,
+    replayProtected: true,
     mediaMimeType: blob.type || "application/octet-stream",
     mediaBytes: blob.size,
     sha256,

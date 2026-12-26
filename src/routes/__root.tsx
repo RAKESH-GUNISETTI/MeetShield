@@ -15,8 +15,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import appCss from "../styles.css?url";
 import { AppSplash } from "@/components/AppSplash";
 import { Toaster } from "@/components/ui/sonner";
-import { supabase } from "@/integrations/supabase/client";
 import { AUTH_USER_QUERY_KEY } from "@/lib/auth-profile";
+import { backendCapabilitiesQueryOptions } from "@/lib/backend-mode";
 import { reportApplicationError } from "@/lib/application-error-reporting";
 import { ThemeProvider } from "@/lib/theme";
 import { applyDocumentLocale, getStoredPublicLanguage } from "@/lib/preferences";
@@ -196,26 +196,8 @@ function RootComponent() {
 
   useEffect(() => {
     setBootReady(true);
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event !== "SIGNED_IN" && event !== "SIGNED_OUT" && event !== "USER_UPDATED") return;
-      if (event === "SIGNED_OUT") {
-        queryClient.removeQueries({ queryKey: ["meetshield"] });
-      } else if (session?.user) {
-        queryClient.setQueryData(AUTH_USER_QUERY_KEY, session.user);
-        void queryClient.invalidateQueries({
-          queryKey: ["meetshield"],
-          predicate: (query) => query.queryKey[1] !== "auth-user",
-        });
-      }
-      void router.invalidate();
-    });
-    return () => {
-      subscription.unsubscribe();
-    };
-  }, [queryClient, router]);
+    void queryClient.ensureQueryData(backendCapabilitiesQueryOptions());
+  }, [queryClient]);
 
   useEffect(() => {
     if (

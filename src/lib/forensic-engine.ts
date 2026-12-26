@@ -10,10 +10,13 @@ import {
   awaitWithAbort,
   calculateFaceFrameDimensions,
   isAbortError,
+  MediaDecodeError,
   seekVideoFrame,
   throwIfAborted,
   waitForMediaEvent,
 } from "@/lib/forensic/shared-frame-sampling";
+import { describeMediaDecodeFailure, probeMp4Container } from "@/lib/forensic/container-probe";
+import { decodeVideoSamplesWithSoftwareDecoder } from "@/lib/forensic/software-video-decoder";
 import { FaceSampler } from "@/lib/forensic/face-sampler";
 import { createFaceEvidenceBundle } from "@/lib/forensic/face-evidence-adapter";
 import { EvidenceBundleSchema, type EvidenceBundle } from "@/lib/forensic/evidence-schema";
@@ -348,7 +351,296 @@ type VideoMetrics = {
   faceProcessorStatus: "AVAILABLE" | "UNAVAILABLE" | "FAILED" | "CANCELLED";
   rppgAcquisition: RppgAcquisitionResult | null;
   visualScreeningTensor?: Float32Array | null;
+  visualScreeningSamples?: Array<{ tensorData: Float32Array; timestampSec: number | null }>;
+  decoderUsed?: "HTML_VIDEO_ELEMENT" | "LIBAV_WASM_SOFTWARE";
 };
+
+function computeSampleFrameMetrics(
+  data: Uint8ClampedArray,
+  previousFrame: Uint8ClampedArray | null,
+): { luminance: number; edgeDifference: number; frameChange: number | null } {
+  let luminanceSum = 0;
+  let edgeSum = 0;
+  let frameDifferenceSum = 0;
+  let frameDifferenceCount = 0;
+
+  for (let y = 0; y < VIDEO_SAMPLE_HEIGHT; y++) {
+    for (let x = 0; x < VIDEO_SAMPLE_WIDTH; x++) {
+      const offset = (y * VIDEO_SAMPLE_WIDTH + x) * 4;
+      const red = data[offset] ?? 0;
+      const green = data[offset + 1] ?? 0;
+      const blue = data[offset + 2] ?? 0;
+      const luminance = 0.299 * red + 0.587 * green + 0.114 * blue;
+      luminanceSum += luminance;
+      if (x > 0) {
+        const left = offset - 4;
+        const leftLuminance =
+          0.299 * (data[left] ?? 0) + 0.587 * (data[left + 1] ?? 0) + 0.114 * (data[left + 2] ?? 0);
+        edgeSum += Math.abs(luminance - leftLuminance);
+      }
+      if (previousFrame) {
+        const previousLuminance =
+          0.299 * (previousFrame[offset] ?? 0) +
+          0.587 * (previousFrame[offset + 1] ?? 0) +
+          0.114 * (previousFrame[offset + 2] ?? 0);
+        frameDifferenceSum += Math.abs(luminance - previousLuminance);
+        frameDifferenceCount++;
+      }
+    }
+  }
+
+  const pixelCount = VIDEO_SAMPLE_WIDTH * VIDEO_SAMPLE_HEIGHT;
+  return {
+    luminance: luminanceSum / pixelCount,
+    edgeDifference: edgeSum / pixelCount,
+    frameChange:
+      previousFrame && frameDifferenceCount > 0
+        ? clamp(frameDifferenceSum / frameDifferenceCount / 255, 0, 1)
+        : null,
+  };
+}
+
+async function sampleVideoFramesWithSoftwareDecoder(
+  file: File,
+  beforeSampling: (metadata: {
+    durationSec: number;
+    width: number;
+    height: number;
+  }) => Promise<void>,
+  signal?: AbortSignal,
+  faceSampler?: FaceSampler,
+): Promise<VideoMetrics> {
+  const decoded = await decodeVideoSamplesWithSoftwareDecoder({
+    file,
+    sampleCount: FACE_SAMPLE_COUNT,
+    maxDurationSec: MAX_ANALYSIS_DURATION_SEC,
+    maxWidth: MAX_ANALYSIS_WIDTH,
+    maxHeight: MAX_ANALYSIS_HEIGHT,
+    ...(signal ? { signal } : {}),
+  });
+  throwIfAborted(signal);
+
+  await beforeSampling({
+    durationSec: decoded.durationSec,
+    width: decoded.width,
+    height: decoded.height,
+  });
+  throwIfAborted(signal);
+
+  let sourceCanvas: HTMLCanvasElement | null = null;
+  let sourceContext: CanvasRenderingContext2D | null = null;
+  let canvas: HTMLCanvasElement | null = null;
+  let context: CanvasRenderingContext2D | null = null;
+  let faceCanvas: HTMLCanvasElement | null = null;
+  let faceContext: CanvasRenderingContext2D | null = null;
+  let previousFrame: Uint8ClampedArray | null = null;
+
+  try {
+    sourceCanvas = document.createElement("canvas");
+    sourceCanvas.width = decoded.width;
+    sourceCanvas.height = decoded.height;
+    sourceContext = sourceCanvas.getContext("2d", { willReadFrequently: true });
+    if (!sourceContext) {
+      throw new Error("Canvas context is unavailable for software-decoded video sampling.");
+    }
+
+    canvas = document.createElement("canvas");
+    canvas.width = VIDEO_SAMPLE_WIDTH;
+    canvas.height = VIDEO_SAMPLE_HEIGHT;
+    context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) {
+      throw new Error("Canvas context is unavailable for video sampling.");
+    }
+
+    if (faceSampler) {
+      await faceSampler.initialize();
+      throwIfAborted(signal);
+      const faceDimensions = calculateFaceFrameDimensions(decoded.width, decoded.height);
+      faceCanvas = document.createElement("canvas");
+      faceCanvas.width = faceDimensions.width;
+      faceCanvas.height = faceDimensions.height;
+      faceContext = faceCanvas.getContext("2d", { willReadFrequently: true });
+    }
+
+    const luminances: number[] = [];
+    const edgeDifferences: number[] = [];
+    const frameChanges: Array<number | null> = [];
+    const timestamps: number[] = [];
+    const faceObservations: VideoMetrics["faceObservations"] = [];
+    const seenActualTimes = new Set<number>();
+    let visualScreeningTensor: Float32Array | null = null;
+    const visualScreeningSamples: Array<{ tensorData: Float32Array; timestampSec: number | null }> =
+      [];
+    const screeningTargetIndex = Math.floor(decoded.samples.length / 2);
+    const screeningIndices = new Set(
+      [
+        Math.floor(decoded.samples.length * 0.25),
+        screeningTargetIndex,
+        Math.floor(decoded.samples.length * 0.75),
+      ].filter((idx) => idx >= 0 && idx < decoded.samples.length),
+    );
+
+    for (let index = 0; index < decoded.samples.length; index++) {
+      throwIfAborted(signal);
+      const sample = decoded.samples[index]!;
+      if (sourceCanvas.width !== sample.width || sourceCanvas.height !== sample.height) {
+        sourceCanvas.width = sample.width;
+        sourceCanvas.height = sample.height;
+      }
+      sourceContext.putImageData(
+        new ImageData(sample.rgba as ImageDataArray, sample.width, sample.height),
+        0,
+        0,
+      );
+      context.drawImage(sourceCanvas, 0, 0, VIDEO_SAMPLE_WIDTH, VIDEO_SAMPLE_HEIGHT);
+      const data = context.getImageData(0, 0, VIDEO_SAMPLE_WIDTH, VIDEO_SAMPLE_HEIGHT).data;
+      const stats = computeSampleFrameMetrics(data, previousFrame);
+
+      luminances.push(stats.luminance);
+      edgeDifferences.push(stats.edgeDifference);
+      frameChanges.push(stats.frameChange);
+      timestamps.push(Number(sample.actualTimestampSec.toFixed(3)));
+
+      if (
+        (screeningIndices.has(index) || visualScreeningTensor === null) &&
+        visualScreeningSamples.length < 3 &&
+        typeof Worker !== "undefined"
+      ) {
+        try {
+          const tensor = extractViT384TensorFromSource(sourceCanvas, sample.width, sample.height);
+          visualScreeningSamples.push({
+            tensorData: tensor,
+            timestampSec: Number.isFinite(sample.actualTimestampSec)
+              ? Number(sample.actualTimestampSec.toFixed(3))
+              : null,
+          });
+          if (index === screeningTargetIndex || visualScreeningTensor === null) {
+            visualScreeningTensor = tensor;
+          }
+        } catch {
+          // Visual ONNX preprocessing remains optional if canvas extraction is unsupported.
+        }
+      }
+
+      if (faceSampler && faceCanvas && faceContext) {
+        faceContext.drawImage(sourceCanvas, 0, 0, faceCanvas.width, faceCanvas.height);
+        const duplicate =
+          !Number.isFinite(sample.actualTimestampSec) ||
+          sample.actualTimestampSec < 0 ||
+          sample.actualTimestampSec > decoded.durationSec ||
+          seenActualTimes.has(sample.actualTimestampSec);
+        if (duplicate) {
+          faceObservations.push(
+            createUnavailableFaceObservation({
+              captureSequence: index,
+              requestedTimestampSec: sample.requestedTimestampSec,
+              frameWidth: faceCanvas.width,
+              frameHeight: faceCanvas.height,
+              status: "INVALID_TIMESTAMP",
+              failureReason: "The decoded frame timestamp was invalid or duplicated.",
+              processorStatus:
+                faceSampler.getStatus() === "FAILED"
+                  ? "FAILED"
+                  : faceSampler.getStatus() === "CANCELLED"
+                    ? "CANCELLED"
+                    : "UNAVAILABLE",
+            }),
+          );
+        } else {
+          seenActualTimes.add(sample.actualTimestampSec);
+          if (faceSampler.getStatus() !== "AVAILABLE") {
+            faceObservations.push(
+              createUnavailableFaceObservation({
+                captureSequence: index,
+                requestedTimestampSec: sample.requestedTimestampSec,
+                frameWidth: faceCanvas.width,
+                frameHeight: faceCanvas.height,
+                status:
+                  faceSampler.getStatus() === "FAILED"
+                    ? "PROCESSING_UNAVAILABLE"
+                    : "LANDMARKS_UNAVAILABLE",
+                failureReason:
+                  faceSampler.getFailureReason() ?? "Face landmark processing was unavailable.",
+                processorStatus:
+                  faceSampler.getStatus() === "FAILED"
+                    ? "FAILED"
+                    : faceSampler.getStatus() === "CANCELLED"
+                      ? "CANCELLED"
+                      : "UNAVAILABLE",
+              }),
+            );
+          } else if (typeof createImageBitmap !== "undefined") {
+            let bitmap: ImageBitmap | null = null;
+            try {
+              bitmap = await createImageBitmap(faceCanvas);
+              const observation = await faceSampler.processFrame({
+                bitmap,
+                captureSequence: index,
+                requestedTimestampSec: sample.requestedTimestampSec,
+                actualTimestampSec: sample.actualTimestampSec,
+                frameWidth: faceCanvas.width,
+                frameHeight: faceCanvas.height,
+              });
+              faceObservations.push(observation);
+            } catch (error) {
+              throwIfAborted(signal);
+              if (isAbortError(error)) throw error;
+              faceObservations.push(
+                createUnavailableFaceObservation({
+                  captureSequence: index,
+                  requestedTimestampSec: sample.requestedTimestampSec,
+                  frameWidth: faceCanvas.width,
+                  frameHeight: faceCanvas.height,
+                  status: "SAMPLING_FAILED",
+                  failureReason:
+                    error instanceof Error ? error.message : "Face frame processing failed.",
+                  processorStatus: "FAILED",
+                }),
+              );
+            } finally {
+              bitmap?.close();
+            }
+          }
+        }
+      }
+
+      previousFrame?.fill(0);
+      previousFrame = new Uint8ClampedArray(data);
+      sample.rgba.fill(0);
+    }
+
+    return {
+      durationSec: decoded.durationSec,
+      width: decoded.width,
+      height: decoded.height,
+      luminances,
+      edgeDifferences,
+      frameChanges,
+      timestamps,
+      faceObservations,
+      faceProcessorStatus: faceSampler?.getStatus() ?? "UNAVAILABLE",
+      rppgAcquisition: null,
+      visualScreeningTensor,
+      visualScreeningSamples,
+      decoderUsed: "LIBAV_WASM_SOFTWARE",
+    };
+  } finally {
+    previousFrame?.fill(0);
+    if (sourceCanvas) {
+      sourceCanvas.width = 0;
+      sourceCanvas.height = 0;
+    }
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+    if (faceCanvas) {
+      faceCanvas.width = 0;
+      faceCanvas.height = 0;
+    }
+    faceSampler?.close();
+  }
+}
 
 async function sampleVideoFrames(
   file: File,
@@ -366,7 +658,27 @@ async function sampleVideoFrames(
 
   const video = document.createElement("video");
   if (typeof video.canPlayType !== "function" || video.canPlayType(mimeType) === "") {
-    throw new Error("This browser cannot decode the selected video format.");
+    const probe = await probeMp4Container(file).catch(() => null);
+    const canTrySoftwareFallback =
+      !probe?.videoCodecs.includes("encv") && !(probe?.hasAudioTrack && !probe?.hasVideoTrack);
+    if (canTrySoftwareFallback && typeof WebAssembly !== "undefined") {
+      try {
+        return await sampleVideoFramesWithSoftwareDecoder(
+          file,
+          beforeSampling,
+          signal,
+          faceSampler,
+        );
+      } catch (fallbackError) {
+        if (isAbortError(fallbackError)) throw fallbackError;
+      }
+    }
+    throw new Error(
+      describeMediaDecodeFailure({
+        probe,
+        fallbackMessage: `This browser cannot decode the selected video format (${mimeType || "unknown"}).`,
+      }),
+    );
   }
   const url = URL.createObjectURL(file);
   let canvas: HTMLCanvasElement | null = null;
@@ -429,7 +741,16 @@ async function sampleVideoFrames(
     const faceObservations: VideoMetrics["faceObservations"] = [];
     const seenActualTimes = new Set<number>();
     let visualScreeningTensor: Float32Array | null = null;
+    const visualScreeningSamples: Array<{ tensorData: Float32Array; timestampSec: number | null }> =
+      [];
     const screeningSampleTargetIndex = Math.floor(FACE_SAMPLE_COUNT / 2);
+    const screeningSampleIndices = new Set(
+      [
+        Math.floor(FACE_SAMPLE_COUNT * 0.25),
+        screeningSampleTargetIndex,
+        Math.floor(FACE_SAMPLE_COUNT * 0.75),
+      ].filter((idx) => idx >= 0 && idx < FACE_SAMPLE_COUNT),
+    );
 
     for (let index = 0; index < FACE_SAMPLE_COUNT; index++) {
       throwIfAborted(signal);
@@ -438,53 +759,27 @@ async function sampleVideoFrames(
 
       context.drawImage(video, 0, 0, VIDEO_SAMPLE_WIDTH, VIDEO_SAMPLE_HEIGHT);
       const data = context.getImageData(0, 0, VIDEO_SAMPLE_WIDTH, VIDEO_SAMPLE_HEIGHT).data;
-      let luminanceSum = 0;
-      let edgeSum = 0;
-      let frameDifferenceSum = 0;
-      let frameDifferenceCount = 0;
-
-      for (let y = 0; y < VIDEO_SAMPLE_HEIGHT; y++) {
-        for (let x = 0; x < VIDEO_SAMPLE_WIDTH; x++) {
-          const offset = (y * VIDEO_SAMPLE_WIDTH + x) * 4;
-          const red = data[offset] ?? 0;
-          const green = data[offset + 1] ?? 0;
-          const blue = data[offset + 2] ?? 0;
-          const luminance = 0.299 * red + 0.587 * green + 0.114 * blue;
-          luminanceSum += luminance;
-          if (x > 0) {
-            const left = offset - 4;
-            const leftLuminance =
-              0.299 * (data[left] ?? 0) +
-              0.587 * (data[left + 1] ?? 0) +
-              0.114 * (data[left + 2] ?? 0);
-            edgeSum += Math.abs(luminance - leftLuminance);
-          }
-          if (previousFrame) {
-            const previousLuminance =
-              0.299 * (previousFrame[offset] ?? 0) +
-              0.587 * (previousFrame[offset + 1] ?? 0) +
-              0.114 * (previousFrame[offset + 2] ?? 0);
-            frameDifferenceSum += Math.abs(luminance - previousLuminance);
-            frameDifferenceCount++;
-          }
-        }
-      }
-
-      const pixelCount = VIDEO_SAMPLE_WIDTH * VIDEO_SAMPLE_HEIGHT;
-      luminances.push(luminanceSum / pixelCount);
-      edgeDifferences.push(edgeSum / pixelCount);
-      frameChanges.push(
-        previousFrame && frameDifferenceCount > 0
-          ? clamp(frameDifferenceSum / frameDifferenceCount / 255, 0, 1)
-          : null,
-      );
+      const stats = computeSampleFrameMetrics(data, previousFrame);
+      luminances.push(stats.luminance);
+      edgeDifferences.push(stats.edgeDifference);
+      frameChanges.push(stats.frameChange);
       timestamps.push(Number(targetTime.toFixed(3)));
       if (
-        (index === screeningSampleTargetIndex || visualScreeningTensor === null) &&
+        (screeningSampleIndices.has(index) || visualScreeningTensor === null) &&
+        visualScreeningSamples.length < 3 &&
         typeof Worker !== "undefined"
       ) {
         try {
-          visualScreeningTensor = extractViT384TensorFromSource(video, width, height);
+          const tensor = extractViT384TensorFromSource(video, width, height);
+          visualScreeningSamples.push({
+            tensorData: tensor,
+            timestampSec: Number.isFinite(actualTimestampSec)
+              ? Number(actualTimestampSec.toFixed(3))
+              : Number(targetTime.toFixed(3)),
+          });
+          if (index === screeningSampleTargetIndex || visualScreeningTensor === null) {
+            visualScreeningTensor = tensor;
+          }
         } catch {
           // Visual ONNX preprocessing remains optional if canvas extraction is unsupported.
         }
@@ -598,9 +893,36 @@ async function sampleVideoFrames(
       faceProcessorStatus: faceSampler?.getStatus() ?? "UNAVAILABLE",
       rppgAcquisition,
       visualScreeningTensor,
+      visualScreeningSamples,
     };
   } catch (error) {
     if (isAbortError(error)) throw error;
+    if (error instanceof MediaDecodeError) {
+      const probe = await probeMp4Container(file).catch(() => null);
+      const canTrySoftwareFallback =
+        error.code === 4 &&
+        !probe?.videoCodecs.includes("encv") &&
+        !(probe?.hasAudioTrack && !probe?.hasVideoTrack);
+      if (canTrySoftwareFallback && typeof WebAssembly !== "undefined") {
+        try {
+          return await sampleVideoFramesWithSoftwareDecoder(
+            file,
+            beforeSampling,
+            signal,
+            faceSampler,
+          );
+        } catch (fallbackError) {
+          if (isAbortError(fallbackError)) throw fallbackError;
+        }
+      }
+      const detail = describeMediaDecodeFailure({
+        mediaErrorCode: error.code,
+        mediaErrorMessage: error.mediaMessage,
+        probe,
+        fallbackMessage: "Browser media decoder reported an error",
+      });
+      throw new Error(`Unable to decode or sample the media video stream: ${detail}`);
+    }
     throw new Error(
       error instanceof Error
         ? `Unable to decode or sample the media video stream: ${error.message}`
@@ -1187,7 +1509,10 @@ export async function runBrowserForensicAnalysis(
       uncertainty: null,
       coverageComplete: false,
       verifiedCommonOriginId: null,
-      decoderProvenance: "HTMLMediaElement + HTMLVideoElement seek",
+      decoderProvenance:
+        videoMetrics.decoderUsed === "LIBAV_WASM_SOFTWARE"
+          ? "LGPL libav.js WASM software decoder (browser-local fallback)"
+          : "HTMLMediaElement + HTMLVideoElement seek",
       container: null,
       codec: null,
       codecBoundaryTreatment: "UNVERIFIED",
@@ -1213,15 +1538,23 @@ export async function runBrowserForensicAnalysis(
         ? createRppgProcessingEvidenceBundle(rppgProcessingResult)
         : null;
     let modelScreeningSnapshot = createPretrainedModelScreeningProvider().inspectAvailability();
+    const visualSamples =
+      videoMetrics.visualScreeningSamples && videoMetrics.visualScreeningSamples.length > 0
+        ? videoMetrics.visualScreeningSamples
+        : videoMetrics.visualScreeningTensor
+          ? [{ tensorData: videoMetrics.visualScreeningTensor, timestampSec: null }]
+          : [];
     if (
       typeof Worker !== "undefined" &&
-      (videoMetrics.visualScreeningTensor ||
+      (visualSamples.length > 0 ||
         (hasAudio && audioMetrics.audioSamples16k && audioMetrics.audioSamples16k.length > 0))
     ) {
       const screeningRunner = new BrowserModelScreeningRunner();
       try {
-        if (videoMetrics.visualScreeningTensor) {
-          await screeningRunner.scoreVisualTensor(videoMetrics.visualScreeningTensor, signal);
+        if (visualSamples.length > 1) {
+          await screeningRunner.scoreVisualSamples(visualSamples, signal);
+        } else if (visualSamples[0]) {
+          await screeningRunner.scoreVisualTensor(visualSamples[0].tensorData, signal);
         }
         throwIfAborted(signal);
         if (hasAudio && audioMetrics.audioSamples16k && audioMetrics.audioSamples16k.length > 0) {
@@ -1232,6 +1565,9 @@ export async function runBrowserForensicAnalysis(
         if (isAbortError(error)) throw error;
       } finally {
         screeningRunner.close();
+        for (const sample of visualSamples) {
+          sample.tensorData.fill(0);
+        }
         videoMetrics.visualScreeningTensor?.fill(0);
         audioMetrics.audioSamples16k?.fill(0);
       }
@@ -1318,7 +1654,9 @@ export async function runBrowserForensicAnalysis(
     sampling: {
       sampleCount: SAMPLE_WINDOWS,
       videoTimestampBasis:
-        "HTMLVideoElement media timeline; sample timestamps are target seek positions in seconds.",
+        videoMetrics.decoderUsed === "LIBAV_WASM_SOFTWARE"
+          ? "LGPL libav.js WASM software decoder (browser-local fallback for unsupported codec); sample timestamps are decoded frame PTS in seconds."
+          : "HTMLVideoElement media timeline; sample timestamps are target seek positions in seconds.",
       audioTimestampBasis:
         "Audio times are relative to the first decoded AudioBuffer sample; mapping to original media timestamps and container track offsets is unavailable and is not AV-sync evidence.",
       activityCorrelationBasis:

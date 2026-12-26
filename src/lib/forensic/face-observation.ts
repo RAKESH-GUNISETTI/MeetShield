@@ -32,6 +32,8 @@ export const FaceGeometrySchema = z.object({
   landmarkCoverage: z.number().finite().min(0).max(1),
   geometricPlausibility: z.enum(["AVAILABLE", "UNAVAILABLE", "INVALID"]),
   faceSizeRatio: z.number().finite().min(0).max(1),
+  /** Non-identifying scalar head-turn asymmetry ratio derived from nose-tip vs cheek span. */
+  horizontalYawProxy: z.number().finite().min(-2).max(2).nullable().optional(),
 });
 
 export const FaceObservationSchema = z

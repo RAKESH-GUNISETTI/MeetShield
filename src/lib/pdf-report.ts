@@ -122,7 +122,7 @@ export async function generateForensicPdfBlob(
   drawKeyValue("Reporting Timezone", input.investigator.timezone);
   drawKeyValue(
     "Record integrity",
-    "This client-generated PDF is a snapshot, not a chain-of-custody record. Workflow JSON stored in Supabase Storage can be edited by the case owner and is not tamper-evident.",
+    "This client-generated PDF is a point-in-time snapshot exported from PostgreSQL case records. Verify integrity against the SHA-256 report digest and append-only audit log.",
   );
   y += 8;
 

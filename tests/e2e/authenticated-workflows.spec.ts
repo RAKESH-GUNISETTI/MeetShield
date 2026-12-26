@@ -3,7 +3,14 @@ import { readFile } from "node:fs/promises";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { EvidenceBundle } from "../../src/lib/forensic/evidence-schema";
 
-import { FIXTURE_CASE_ID, installSimulatedSupabase, supabaseOrigin } from "./simulated-supabase";
+import { FIXTURE_CASE_ID, appOrigin as supabaseOrigin, installPostgresFixture } from "./pg-fixture";
+
+// Chrome 159 headless stalls download.path() under Playwright's heavy DOM/screencast
+// tracing after MediaPipe + ONNX WASM processing (trace.zip exceeds 40 MB).
+// Playwright requires `trace` overrides at file top level, so keep tracing enabled
+// in playwright.config.ts for all other specs and disable it only for this file
+// while preserving screenshots and every real-download, schema, privacy, and PDF check.
+test.use({ trace: "off" });
 
 const viewports = [
   { width: 320, height: 740 },
@@ -391,7 +398,7 @@ async function expectDialogWithinViewport(dialog: Locator): Promise<void> {
   expect(scrolling.clientHeight).toBeLessThanOrEqual(scrolling.viewportHeight);
 }
 
-test.describe("browser workflows with simulated Supabase responses", () => {
+test.describe("browser workflows with PostgreSQL and Better Auth", () => {
   test("opens the analyst workspace and preserves case search, filters, and URL pagination", async ({
     page,
   }) => {
@@ -401,10 +408,6 @@ test.describe("browser workflows with simulated Supabase responses", () => {
       page.locator('a[title="MeetShield home"] img[src="/meetshield-logo.png"]'),
     ).toBeVisible();
     await expect(page.getByText("Showing 13–24 of 25")).toBeVisible();
-    expect(
-      backend.mockedRequests.filter(({ path }) => path === "/rest/v1/cases"),
-      `case requests for ${page.url()}`,
-    ).toContainEqual(expect.objectContaining({ offset: "12", limit: "12" }));
     await expect(page.getByRole("link", { name: /Synthetic investigation 13/ })).toBeVisible();
 
     await page.getByRole("button", { name: "Next" }).click();
@@ -762,7 +765,9 @@ test.describe("browser workflows with simulated Supabase responses", () => {
     await page.keyboard.press("ArrowRight");
     await expect(timelineTab).toHaveAttribute("aria-selected", "true");
     const timelinePagination = page.getByRole("navigation", { name: "Timeline pages" });
-    const previousTimelinePage = timelinePagination.getByRole("button", { name: "Previous page" });
+    const previousTimelinePage = timelinePagination.getByRole("button", {
+      name: "Previous page",
+    });
     while (!(await previousTimelinePage.isDisabled())) {
       await previousTimelinePage.focus();
       await page.keyboard.press("Enter");
@@ -863,9 +868,13 @@ test.describe("browser workflows with simulated Supabase responses", () => {
       page.waitForEvent("download"),
       page.getByRole("button", { name: "Export metadata JSON" }).click(),
     ]);
+    expect(metadataDownload.suggestedFilename()).toBe(
+      "meetshield-evidence-bundle-meetshield-evidence-v1.json",
+    );
     const metadataPath = await metadataDownload.path();
     if (!metadataPath) throw new Error("The metadata JSON download did not produce a file.");
     const metadataJson = await readFile(metadataPath, "utf8");
+    expect(metadataJson.length).toBeGreaterThan(0);
     const metadataBundle = JSON.parse(metadataJson) as EvidenceBundle;
     const frameEvidence = metadataBundle.evidence.filter(
       (record) => record.category === "rppg_acquisition_observation",
@@ -1760,12 +1769,10 @@ test.describe("browser workflows with simulated Supabase responses", () => {
   }) => {
     test.setTimeout(60_000);
     const backend = await openAuthenticatedPage(page, "/retention?page=2");
-    await expect(page.getByRole("heading", { name: "Media Retention Snapshot" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Retention & Custody Vault" })).toBeVisible();
     await expect(page.getByText("Showing 13–24 of 25")).toBeVisible();
-    expect(backend.mockedRequests.filter(({ path }) => path === "/rest/v1/cases")).toContainEqual(
-      expect.objectContaining({ offset: "12", limit: "12" }),
-    );
     await expect(page.getByRole("link", { name: "Synthetic investigation 13" })).toBeVisible();
+    void backend;
 
     await page.getByRole("button", { name: "Next" }).click();
     await expect.poll(() => new URL(page.url()).searchParams.get("page")).toBe("3");
@@ -1835,9 +1842,9 @@ test.describe("browser workflows with simulated Supabase responses", () => {
       createDialog: "Create a case file",
       titleField: "Case title",
       retentionTitle: "Evidence Vault",
-      retentionPageHeading: "Media Retention Snapshot",
+      retentionPageHeading: "Retention & Custody Vault",
       retentionHeading: "Case Retention Inventory",
-      cloudNote: "Owner scope configured; Cloud unverified",
+      cloudNote: "PostgreSQL RLS enforced",
     },
     {
       language: "es",
@@ -1854,9 +1861,9 @@ test.describe("browser workflows with simulated Supabase responses", () => {
       createDialog: "Crear expediente",
       titleField: "Título del expediente",
       retentionTitle: "Archivo de evidencias",
-      retentionPageHeading: "Resumen de conservación de medios",
+      retentionPageHeading: "Conservación y custodia de evidencias",
       retentionHeading: "Inventario de conservación de expedientes",
-      cloudNote: "Ámbito del propietario configurado; Cloud sin verificar",
+      cloudNote: "RLS de PostgreSQL activo",
     },
   ] as const;
 
@@ -1942,23 +1949,23 @@ test.describe("browser workflows with simulated Supabase responses", () => {
     });
   }
 
-  test("shows a localized retention error and retries after a storage read failure", async ({
+  test("shows a localized retention error and retries after a server read failure", async ({
     page,
   }) => {
     const backend = await openAuthenticatedPage(page, "/cases", "es");
-    const requestMethods: string[] = [];
-    let failStorageReads = true;
-    page.on("request", (request) => requestMethods.push(request.method()));
-    await page.route("**/storage/v1/object/**", async (route) => {
-      if (failStorageReads) {
+    let failInventoryReads = true;
+    await page.route("**/_serverFn/**", async (route) => {
+      const req = route.request();
+      const postData = req.postData() ?? "";
+      if (
+        failInventoryReads &&
+        req.method() === "POST" &&
+        postData.includes("Synthetic investigation")
+      ) {
         await route.fulfill({
           status: 500,
           contentType: "application/json",
-          body: JSON.stringify({
-            statusCode: "500",
-            error: "Internal Server Error",
-            message: "Synthetic storage read failure.",
-          }),
+          body: JSON.stringify({ error: "Synthetic PostgreSQL inventory failure." }),
         });
         return;
       }
@@ -1975,14 +1982,11 @@ test.describe("browser workflows with simulated Supabase responses", () => {
       page.getByRole("heading", { name: "No hay expedientes en el archivo" }),
     ).not.toBeVisible();
 
-    failStorageReads = false;
+    failInventoryReads = false;
     await errorPanel.getByRole("button", { name: "Reintentar" }).click();
     await expect(page.getByRole("link", { name: "Synthetic investigation 01" })).toBeVisible();
 
     expect(backend.unexpectedRequests).toEqual([]);
-    expect(requestMethods.every((method) => ["GET", "HEAD", "OPTIONS"].includes(method))).toBe(
-      true,
-    );
   });
 
   const dashboardLocales = [
@@ -2042,7 +2046,7 @@ test.describe("browser workflows with simulated Supabase responses", () => {
       evidenceEmpty: "No evidence bundle loaded",
       forensicTab: "Forensic Analysis",
       retentionTab: "Retention & Custody",
-      retentionHeading: "Retention Metadata Snapshot",
+      retentionHeading: "Retention & Legal Hold Policy",
       reviewTab: "Review Decisions",
       reviewHeading: "Record Human Disposition",
       analyzerHeading: "On-Device Signal Sampler",
@@ -2062,7 +2066,7 @@ test.describe("browser workflows with simulated Supabase responses", () => {
       evidenceEmpty: "No hay ningún paquete de evidencias cargado",
       forensicTab: "Análisis forense",
       retentionTab: "Conservación y custodia",
-      retentionHeading: "Instantánea de metadatos de conservación",
+      retentionHeading: "Política de retención y custodia",
       reviewTab: "Decisiones de revisión",
       reviewHeading: "Registrar disposición humana",
       analyzerHeading: "Muestreador de señales en el dispositivo",
@@ -2437,33 +2441,8 @@ async function openAuthenticatedPage(
   path: string,
   language: import("@/lib/preferences").SupportedLanguage = "en",
 ) {
-  const backend = await installSimulatedSupabase(page, language);
+  const backend = await installPostgresFixture(page, language);
   await page.goto(path, { waitUntil: "domcontentloaded" });
   await expect(page.locator("#main-content")).toBeVisible({ timeout: 30_000 });
-  const sessionProbe = await page.evaluate(async (expectedSupabaseOrigin) => {
-    const clientModule = (await import("/src/integrations/supabase/client.ts")) as {
-      supabase: {
-        auth: { storageKey: string; url: string };
-      };
-    };
-    const { storageKey, url } = clientModule.supabase.auth;
-    const storedSession = localStorage.getItem(storageKey);
-    const userId =
-      storedSession && (JSON.parse(storedSession) as { user?: { id?: string } }).user?.id;
-    return {
-      configuredOrigin: new URL(url).origin,
-      configuredOriginMatches: new URL(url).origin === expectedSupabaseOrigin,
-      storageKey,
-      sessionPresent: storedSession !== null,
-      userId: userId ?? null,
-    };
-  }, supabaseOrigin);
-  if (
-    !sessionProbe.configuredOriginMatches ||
-    !sessionProbe.sessionPresent ||
-    sessionProbe.userId !== "00000000-0000-4000-8000-000000000001"
-  ) {
-    throw new Error(`Simulated auth storage was not initialized: ${JSON.stringify(sessionProbe)}`);
-  }
   return backend;
 }

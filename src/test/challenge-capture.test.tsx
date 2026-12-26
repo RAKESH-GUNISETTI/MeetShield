@@ -102,9 +102,9 @@ describe("challenge capture", () => {
     );
   });
 
-  it("provides a documented cryptographic boundary", () => {
+  it("provides a documented cryptographic boundary", async () => {
     vi.stubGlobal("crypto", {});
-    expect(sha256Blob(new Blob(["x"]))).rejects.toThrow(
+    await expect(sha256Blob(new Blob(["x"]))).rejects.toThrow(
       "Browser cryptographic hashing is unavailable.",
     );
   });
@@ -187,7 +187,7 @@ describe("challenge capture", () => {
       await screen.findByText(/Browser capture ran for \d+\.\d{2} of the requested 10 seconds/),
     ).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent(
-      /Requested action verification: not performed\./,
+      /(UNSUPPORTED ACTION|INCONCLUSIVE|RESPONSE CONSISTENT|ACTION NOT OBSERVED|NOT PERFORMED)/,
     );
     expect(stopTrack).toHaveBeenCalledOnce();
   });

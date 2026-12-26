@@ -21,9 +21,10 @@ test-results/
 playwright-report/
 blob-report/
 
-# Wrangler / Cloudflare
+# Wrangler / Cloudflare / Vercel
 .wrangler/
 .dev.vars
+.vercel/
 
 # Editor directories and files
 .vscode/*
@@ -38,13 +39,25 @@ blob-report/
 *.sw?
 
 # Local research environments, datasets, and experiment outputs
+datasets/
 research/.venv/
 research/**/__pycache__/
 research/**/*.py[cod]
 research/**/*.egg-info/
 research/data/raw/
 research/data/processed/
+research/data/derived/
 research/results/*
 !research/results/README.md
 !research/results/*-eval-*.json
 research/reports/generated/
+
+# Isolated ML pipeline local environments, caches, artifacts, and raw datasets
+ml_pipeline/.venv/
+ml_pipeline/**/__pycache__/
+ml_pipeline/**/*.py[cod]
+ml_pipeline/.pytest_cache/
+ml_pipeline/artifacts/
+ml_pipeline/datasets/ffpp/raw/
+ml_pipeline/datasets/asvspoof/raw/
+ml_pipeline/datasets/manifests/generated/

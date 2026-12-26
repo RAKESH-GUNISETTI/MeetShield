@@ -55,6 +55,9 @@ function DashboardPage() {
   const text = (key: WorkspaceCopyKey, values?: Record<string, string | number>) =>
     workspaceText(language, key, values);
   const roleMeta = getLocalizedRoleMeta(ext.role, language);
+  const warmCaseDetailChunk = () => {
+    void import("@/components/ForensicAnalyzerPanel");
+  };
 
   useEffect(() => {
     document.title = `${workspaceText(language, "Dashboard")} | MeetShield`;
@@ -197,6 +200,9 @@ function DashboardPage() {
                 key={caseFile.id}
                 to="/cases/$caseId"
                 params={{ caseId: caseFile.id }}
+                preload="intent"
+                onMouseEnter={warmCaseDetailChunk}
+                onFocus={warmCaseDetailChunk}
                 className="grid gap-3 py-4 transition-colors hover:bg-accent/30 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center sm:px-3"
               >
                 <div className="min-w-0">

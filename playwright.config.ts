@@ -29,6 +29,9 @@ export default defineConfig({
   ],
   webServer: {
     command: "npm run dev -- --host 127.0.0.1 --port 4179 --strictPort",
+    env: {
+      BETTER_AUTH_URL: "http://127.0.0.1:4179",
+    },
     // Require Vite to transform the root route module before starting browser
     // tests so cold route compilation is not misreported as application readiness.
     url: "http://127.0.0.1:4179/src/routes/__root.tsx",

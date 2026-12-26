@@ -1,0 +1,32 @@
+{
+  "profileVersion": "meetshield-vit-calibration-eval-v1",
+  "status": "EXPERIMENTAL_CANDIDATE_NOT_AUTO_ACTIVATED",
+  "trainedOn": "Celeb-DF v2 clean calibration split (n=120, zero overlap with official test list)",
+  "baseModelSha256": "968f113f1107d58bfc73444b6e87020e2d541780ad43b7a1ac3e3b18b86c2bbd",
+  "plattModel": {
+    "features": ["meanLogit"],
+    "weights": [0.446193],
+    "bias": 0.002856,
+    "featureMeans": [-5.47944],
+    "featureStds": [2.79391],
+    "youdenThresholdOnCalib": {
+      "threshold": 0.485,
+      "youdenJ": 0.2334
+    }
+  },
+  "meta4Model": {
+    "features": ["meanLogit", "minLogit", "maxLogit", "stdLogit"],
+    "weights": [0.196616, 0.192111, 0.08965, -0.206046],
+    "bias": 0.004146,
+    "featureMeans": [-5.47944, -6.998957, -3.842656, 1.347044],
+    "featureStds": [2.79391, 2.707659, 3.141255, 0.814997],
+    "youdenThresholdOnCalib": {
+      "threshold": 0.525,
+      "youdenJ": 0.25
+    }
+  },
+  "recommendedAbstentionBandPlatt": {
+    "low": 0.225,
+    "high": 0.775
+  }
+}

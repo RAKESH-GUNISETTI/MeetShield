@@ -3,6 +3,7 @@ import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-quer
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import {
   Activity,
+  AlertTriangle,
   ArrowLeft,
   CalendarDays,
   Clock3,
@@ -13,6 +14,7 @@ import {
   History,
   LoaderCircle,
   Pencil,
+  RefreshCw,
   ShieldCheck,
   Video,
 } from "lucide-react";
@@ -50,9 +52,17 @@ import {
 } from "@/lib/meetshield-data";
 import { extractExtendedProfile, formatTimestamp, type SupportedLanguage } from "@/lib/preferences";
 import { parseUserRole } from "@/lib/rbac";
-import { authorizeCasePermissionServerFn } from "@/lib/case-permissions";
+import { pgAuthorizeCasePermissionServerFn } from "@/lib/postgres-workflows";
 import type { RetentionPolicy } from "@/lib/security";
-import { caseVaultQueryOptions, type ReviewDecisionType } from "@/lib/vault-storage";
+import {
+  caseVaultQueryOptions,
+  purgeRetainedMediaFromVault,
+  recordReviewDecisionInVault,
+  retainMediaInPrivateVault,
+  saveForensicReportToVault,
+  updateRetentionPolicyInVault,
+  type ReviewDecisionType,
+} from "@/lib/vault-storage";
 import {
   getLocalizedRetentionPolicyLabel,
   getLocalizedRoleMeta,
@@ -61,25 +71,26 @@ import {
   type WorkspaceCopyKey,
 } from "@/lib/workspace-copy";
 
-const ForensicAnalyzerPanel = lazy(() =>
-  import("@/components/ForensicAnalyzerPanel").then((m) => ({ default: m.ForensicAnalyzerPanel })),
-);
-const RetentionControlsPanel = lazy(() =>
+const loadForensicAnalyzerPanel = () =>
+  import("@/components/ForensicAnalyzerPanel").then((m) => ({ default: m.ForensicAnalyzerPanel }));
+const loadRetentionControlsPanel = () =>
   import("@/components/RetentionControlsPanel").then((m) => ({
     default: m.RetentionControlsPanel,
-  })),
-);
-const ReviewDecisionPanel = lazy(() =>
-  import("@/components/ReviewDecisionPanel").then((m) => ({ default: m.ReviewDecisionPanel })),
-);
+  }));
+const loadReviewDecisionPanel = () =>
+  import("@/components/ReviewDecisionPanel").then((m) => ({ default: m.ReviewDecisionPanel }));
 const loadPdfReportDialog = () =>
   import("@/components/PdfReportDialog").then((m) => ({ default: m.PdfReportDialog }));
-const PdfReportDialog = lazy(loadPdfReportDialog);
-const ChallengeCapturePanel = lazy(() =>
+const loadChallengeCapturePanel = () =>
   import("@/components/ChallengeCapturePanel").then((m) => ({
     default: m.ChallengeCapturePanel,
-  })),
-);
+  }));
+
+const ForensicAnalyzerPanel = lazy(loadForensicAnalyzerPanel);
+const RetentionControlsPanel = lazy(loadRetentionControlsPanel);
+const ReviewDecisionPanel = lazy(loadReviewDecisionPanel);
+const PdfReportDialog = lazy(loadPdfReportDialog);
+const ChallengeCapturePanel = lazy(loadChallengeCapturePanel);
 
 export const Route = createFileRoute("/_authenticated/cases_/$caseId")({
   head: () => ({
@@ -99,14 +110,40 @@ export const Route = createFileRoute("/_authenticated/cases_/$caseId")({
     ],
   }),
   loader: async ({ context, params }) => {
+    // Start fetching the ForensicAnalyzerPanel chunk in parallel with data queries
+    // so direct loads and refreshes do not wait until React mounts <Suspense>.
+    void loadForensicAnalyzerPanel();
+    void context.queryClient.prefetchQuery(
+      caseVaultQueryOptions(context.currentUser.id, params.caseId),
+    );
     const result = await context.queryClient.ensureQueryData(
       caseDetailQueryOptions(context.currentUser.id, params.caseId),
     );
     if (!result) throw notFound();
     return result;
   },
+  pendingMs: 0,
+  pendingMinMs: 0,
+  pendingComponent: CaseDetailPendingShell,
   component: CaseDetailPage,
 });
+
+function CaseDetailPendingShell() {
+  return (
+    <div className="space-y-7" aria-busy="true" aria-label="Loading case record">
+      <div className="flex items-center justify-between gap-3">
+        <Skeleton className="h-5 w-28" />
+        <Skeleton className="h-5 w-24" />
+      </div>
+      <section className="space-y-3 border-b border-border pb-6">
+        <Skeleton className="h-5 w-44" />
+        <Skeleton className="h-9 w-72 max-w-full" />
+        <Skeleton className="h-5 w-96 max-w-full" />
+      </section>
+      <TabSkeleton />
+    </div>
+  );
+}
 
 function TabSkeleton() {
   return (
@@ -114,6 +151,89 @@ function TabSkeleton() {
       <Skeleton className="h-6 w-56" />
       <Skeleton className="h-24 w-full" />
       <Skeleton className="h-40 w-full" />
+    </div>
+  );
+}
+
+function ForensicTabPendingShell({
+  savedReport,
+  savedEvidenceSummary,
+  vaultPending,
+}: {
+  savedReport: ForensicAnalysisReport | null;
+  savedEvidenceSummary: {
+    totalRecords: number;
+    availableCount: number;
+    unavailableCount: number;
+    insufficientQualityCount: number;
+    inconclusiveCount: number;
+  } | null;
+  vaultPending: boolean;
+}) {
+  return (
+    <div
+      className="space-y-4 rounded-xl border border-border bg-card p-6"
+      aria-busy="true"
+      aria-label="Loading forensic analyzer"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-sm font-medium text-foreground">
+          <LoaderCircle className="size-4 animate-spin text-primary" aria-hidden="true" />
+          <span>
+            {savedReport
+              ? "Loading interactive forensic controls..."
+              : vaultPending
+                ? "Loading saved vault metadata and analyzer..."
+                : "Initializing local forensic analyzer..."}
+          </span>
+        </div>
+        {savedReport ? (
+          <Badge variant="outline" className="font-mono text-[10px] uppercase">
+            {savedReport.interpretation.outcome}
+          </Badge>
+        ) : null}
+      </div>
+
+      {savedReport ? (
+        <div className="grid gap-3 border-t border-border pt-4 text-xs sm:grid-cols-3">
+          <div className="rounded-lg border border-border/70 bg-muted/20 p-3">
+            <p className="font-mono text-[10px] uppercase text-muted-foreground">Saved media</p>
+            <p className="mt-1 truncate font-medium text-foreground">{savedReport.fileName}</p>
+            <p className="mt-0.5 text-muted-foreground">
+              {savedReport.mediaSpecs.durationSec.toFixed(1)}s · {savedReport.mediaSpecs.width}x
+              {savedReport.mediaSpecs.height}
+            </p>
+          </div>
+          <div className="rounded-lg border border-border/70 bg-muted/20 p-3">
+            <p className="font-mono text-[10px] uppercase text-muted-foreground">Sample windows</p>
+            <p className="mt-1 font-mono text-sm font-semibold text-foreground">
+              {savedReport.sampling.sampleCount}
+            </p>
+            <p className="mt-0.5 text-muted-foreground">
+              {savedReport.mediaSpecs.hasAudio ? "Audio stream present" : "No audio stream"}
+            </p>
+          </div>
+          <div className="rounded-lg border border-border/70 bg-muted/20 p-3">
+            <p className="font-mono text-[10px] uppercase text-muted-foreground">
+              Saved evidence summary
+            </p>
+            <p className="mt-1 font-mono text-sm font-semibold text-foreground">
+              {savedEvidenceSummary ? `${savedEvidenceSummary.totalRecords} records` : "Recorded"}
+            </p>
+            <p className="mt-0.5 text-muted-foreground">
+              {savedEvidenceSummary
+                ? `${savedEvidenceSummary.availableCount} available · ${savedEvidenceSummary.inconclusiveCount} inconclusive`
+                : "Report persisted in PostgreSQL"}
+            </p>
+          </div>
+        </div>
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Skeleton className="h-16 w-full" />
+          <Skeleton className="h-16 w-full" />
+          <Skeleton className="h-16 w-full" />
+        </div>
+      )}
     </div>
   );
 }
@@ -178,6 +298,7 @@ function CaseDetailPage() {
   const vault = vaultQuery.data ?? {
     forensicReport: null,
     legacyForensicReport: false,
+    savedEvidenceSummary: null,
     retention: {
       policy: "ZERO_RETENTION" as RetentionPolicy,
       legalHoldReason: "",
@@ -202,9 +323,10 @@ function CaseDetailPage() {
       queryClient.invalidateQueries({
         queryKey: ["meetshield", "case-vault", currentUser.id, caseId],
       }),
-      queryClient.invalidateQueries({ queryKey: ["meetshield", "dashboard"] }),
-      queryClient.invalidateQueries({ queryKey: ["meetshield", "cases"] }),
     ]);
+    // Refresh summary lists in the background without blocking dialog close or submit feedback.
+    void queryClient.invalidateQueries({ queryKey: ["meetshield", "dashboard"] });
+    void queryClient.invalidateQueries({ queryKey: ["meetshield", "cases"] });
   }
 
   async function handleUpdate(event: FormEvent<HTMLFormElement>) {
@@ -231,31 +353,49 @@ function CaseDetailPage() {
   }
 
   async function handleSaveForensicReport(report: ForensicAnalysisReport) {
-    void report;
-    await authorizeCasePermissionServerFn({
-      data: { caseId, permission: "analysis:run", purpose: "mutate" },
+    await saveForensicReportToVault({
+      userId: currentUser.id,
+      caseId,
+      report,
+      evidenceBundle: sessionAnalysis.evidenceBundle,
     });
+    await refreshCaseAndVault();
   }
 
   async function handleUpdateRetention(policy: RetentionPolicy, legalHoldReason?: string) {
-    void policy;
-    void legalHoldReason;
-    await authorizeCasePermissionServerFn({
-      data: { caseId, permission: "retention:manage", purpose: "mutate" },
+    await updateRetentionPolicyInVault({
+      userId: currentUser.id,
+      caseId,
+      policy,
+      legalHoldReason,
+      currentState: vault.retention,
+      actorName: profile.display_name,
+      actorRole: ext.role,
     });
+    await refreshCaseAndVault();
   }
 
   async function handleRetainFile(file: File) {
-    void file;
-    await authorizeCasePermissionServerFn({
-      data: { caseId, permission: "media:retain", purpose: "mutate" },
+    await retainMediaInPrivateVault({
+      userId: currentUser.id,
+      caseId,
+      file,
+      currentState: vault.retention,
+      actorName: profile.display_name,
+      actorRole: ext.role,
     });
+    await refreshCaseAndVault();
   }
 
   async function handlePurgeMedia() {
-    await authorizeCasePermissionServerFn({
-      data: { caseId, permission: "media:delete", purpose: "mutate" },
+    await purgeRetainedMediaFromVault({
+      userId: currentUser.id,
+      caseId,
+      currentState: vault.retention,
+      actorName: profile.display_name,
+      actorRole: ext.role,
     });
+    await refreshCaseAndVault();
   }
 
   async function handleSubmitReview(input: {
@@ -264,13 +404,18 @@ function CaseDetailPage() {
     reasonCode: string;
   }) {
     if (!data) return;
-    await authorizeCasePermissionServerFn({
-      data: {
-        caseId,
-        permission: input.decision === "FLAG" ? "review:flag" : "review:decide",
-        purpose: "mutate",
-      },
+    await recordReviewDecisionInVault({
+      userId: currentUser.id,
+      caseId,
+      decision: input.decision,
+      comment: input.comment,
+      reasonCode: input.reasonCode,
+      previousStatus: data.record.status,
+      reviewerName: profile.display_name,
+      reviewerRole: ext.role,
+      reportSha256: sessionAnalysis.report?.sha256 ?? vault.forensicReport?.sha256 ?? null,
     });
+    await refreshCaseAndVault();
   }
 
   const caseReference = formatCaseReference(data.record.id);
@@ -349,37 +494,96 @@ function CaseDetailPage() {
         </div>
       </section>
 
+      {/* Vault Load Error Banner (never mask backend errors as empty data) */}
+      {vaultQuery.isError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
+            <div>
+              <p className="font-medium text-foreground">
+                Unable to load case vault metadata from PostgreSQL.
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Saved reports, retention status, and review decisions may be incomplete until
+                reloaded.
+              </p>
+            </div>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void vaultQuery.refetch()}
+          >
+            <RefreshCw className="size-3.5" aria-hidden="true" /> Retry
+          </Button>
+        </div>
+      )}
+
       {/* Investigation Tabs */}
       <Tabs defaultValue="forensics" className="space-y-6">
         <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1 bg-muted/50 p-1">
-          <TabsTrigger value="forensics" className="max-w-full gap-2 whitespace-normal text-left">
+          <TabsTrigger
+            value="forensics"
+            className="max-w-full gap-2 whitespace-normal text-left"
+            onMouseEnter={() => void loadForensicAnalyzerPanel()}
+            onFocus={() => void loadForensicAnalyzerPanel()}
+          >
             <Cpu className="size-3.5 shrink-0" aria-hidden="true" /> {text("Forensic Analysis")}
           </TabsTrigger>
-          <TabsTrigger value="retention" className="max-w-full gap-2 whitespace-normal text-left">
+          <TabsTrigger
+            value="retention"
+            className="max-w-full gap-2 whitespace-normal text-left"
+            onMouseEnter={() => void loadRetentionControlsPanel()}
+            onFocus={() => void loadRetentionControlsPanel()}
+          >
             <HardDrive className="size-3.5 shrink-0" aria-hidden="true" />{" "}
             {text("Retention & Custody")}
           </TabsTrigger>
-          <TabsTrigger value="review" className="max-w-full gap-2 whitespace-normal text-left">
+          <TabsTrigger
+            value="review"
+            className="max-w-full gap-2 whitespace-normal text-left"
+            onMouseEnter={() => void loadReviewDecisionPanel()}
+            onFocus={() => void loadReviewDecisionPanel()}
+          >
             <Gavel className="size-3.5 shrink-0" aria-hidden="true" />{" "}
             {text("Review Decisions ({count})", { count: vault.decisions.length })}
           </TabsTrigger>
           <TabsTrigger value="audit" className="max-w-full gap-2 whitespace-normal text-left">
             <History className="size-3.5 shrink-0" aria-hidden="true" /> {text("Activity & Audit")}
           </TabsTrigger>
-          <TabsTrigger value="challenge" className="max-w-full gap-2 whitespace-normal text-left">
+          <TabsTrigger
+            value="challenge"
+            className="max-w-full gap-2 whitespace-normal text-left"
+            onMouseEnter={() => void loadChallengeCapturePanel()}
+            onFocus={() => void loadChallengeCapturePanel()}
+          >
             <Video className="size-3.5 shrink-0" aria-hidden="true" /> {text("Challenge capture")}
           </TabsTrigger>
         </TabsList>
 
         <TabsContent value="forensics">
-          <Suspense fallback={<TabSkeleton />}>
+          <Suspense
+            fallback={
+              <ForensicTabPendingShell
+                savedReport={vault.forensicReport}
+                savedEvidenceSummary={vault.savedEvidenceSummary ?? null}
+                vaultPending={vaultQuery.isPending}
+              />
+            }
+          >
             <ForensicAnalyzerPanel
               key={caseId}
               savedReport={vault.forensicReport}
+              savedEvidenceSummary={vault.savedEvidenceSummary ?? null}
               legacyReportNeedsReview={vault.legacyForensicReport}
               role={ext.role}
               language={ext.preferences.language}
               timezone={ext.preferences.timezone}
+              relationalWritesAvailable={true}
               onSaveReport={handleSaveForensicReport}
               onSelectedLocalFile={setLastLocalFile}
               onSessionAnalysisChange={setSessionAnalysis}
@@ -391,11 +595,13 @@ function CaseDetailPage() {
           <Suspense fallback={<TabSkeleton />}>
             <RetentionControlsPanel
               key={caseId}
+              caseId={caseId}
               retention={vault.retention}
               role={ext.role}
               language={ext.preferences.language}
               timezone={ext.preferences.timezone}
               lastAnalyzedFile={lastLocalFile}
+              relationalWritesAvailable={true}
               onUpdatePolicy={handleUpdateRetention}
               onRetainFile={handleRetainFile}
               onPurgeMedia={handlePurgeMedia}
@@ -411,6 +617,7 @@ function CaseDetailPage() {
               role={ext.role}
               language={ext.preferences.language}
               timezone={ext.preferences.timezone}
+              relationalWritesAvailable={true}
               onSubmitDecision={handleSubmitReview}
             />
           </Suspense>
@@ -438,13 +645,15 @@ function CaseDetailPage() {
                 {/* Vault audit entries */}
                 {vault.auditTrail.length > 0 && (
                   <div className="mt-4">
-                    <p className="font-mono text-[10px] uppercase text-chart-2">
-                      {text("Legacy Storage Activity Snapshot · Unverified")}
+                    <p className="font-mono text-[10px] uppercase text-chart-1">
+                      {language === "es"
+                        ? "Registro de auditoría de flujos · Solo anexión"
+                        : "Workflow & Vault Audit Log · Append-Only"}
                     </p>
                     <p className="mt-2 text-xs text-muted-foreground">
-                      {text(
-                        "These owner-editable JSON entries are not an authoritative or append-only audit history.",
-                      )}
+                      {language === "es"
+                        ? "Eventos relacionales inmutables registrados por PostgreSQL y los flujos autorizados del servidor."
+                        : "Immutable relational events recorded by PostgreSQL triggers and authorized server workflows."}
                     </p>
                     <ol className="mt-2 divide-y divide-border rounded-lg border border-border bg-card px-4">
                       {vault.auditTrail.map((entry) => {
@@ -552,7 +761,7 @@ function CaseDetailPage() {
                     <History className="mt-0.5 size-4 text-muted-foreground" aria-hidden="true" />
                     <div>
                       <dt className="font-mono text-[10px] uppercase text-muted-foreground">
-                        {text("Loaded event entries (includes unverified JSON)")}
+                        {language === "es" ? "Eventos cargados" : "Loaded event entries"}
                       </dt>
                       <dd className="mt-1 text-sm tabular-nums">
                         {data.activity.length + vault.auditTrail.length}
@@ -564,9 +773,9 @@ function CaseDetailPage() {
               <div className="flex items-start gap-3 border-l-2 border-primary/70 pl-4">
                 <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
                 <p className="text-xs leading-5 text-muted-foreground">
-                  {text(
-                    "The checked-in schema scopes case access by owner, but deployed Cloud policies have not been verified. Storage activity is owner-editable and not tamper-proof.",
-                  )}
+                  {language === "es"
+                    ? "RLS de PostgreSQL y los disparadores de auditoría de solo anexión protegen el aislamiento por propietario y la inmutabilidad."
+                    : "PostgreSQL RLS and append-only audit triggers enforce owner isolation and audit immutability."}
                 </p>
               </div>
             </aside>
@@ -574,7 +783,38 @@ function CaseDetailPage() {
         </TabsContent>
         <TabsContent value="challenge">
           <Suspense fallback={<TabSkeleton />}>
-            <ChallengeCapturePanel language={language} />
+            <ChallengeCapturePanel
+              language={language}
+              caseId={caseId}
+              sessionId={currentUser.id}
+              onChallengeCaptured={async (meta) => {
+                const { pgRecordChallengeMetadataServerFn } =
+                  await import("@/lib/postgres-workflows");
+                await pgRecordChallengeMetadataServerFn({
+                  data: {
+                    caseId,
+                    challengeId: meta.challengeId,
+                    nonce: meta.nonce,
+                    prompt: meta.prompt,
+                    createdAt: meta.createdAt,
+                    expiresAt: meta.expiresAt,
+                    recordedAt: meta.recordedAt,
+                    requestedDurationSec: meta.requestedDurationSec,
+                    recordedDurationSec: meta.recordedDurationSec,
+                    mediaMimeType: meta.mediaMimeType,
+                    mediaBytes: meta.mediaBytes,
+                    sha256: meta.sha256,
+                    promptKind: meta.promptKind,
+                    actionVerificationStatus: meta.actionVerificationStatus,
+                    actionAssessmentReason: meta.actionAssessmentReason,
+                    actionAssessmentMethodVersion: meta.actionAssessmentSummary.methodVersion,
+                    validSingleFaceSamples: meta.actionAssessmentSummary.validSingleFaceSamples,
+                    totalSamples: meta.actionAssessmentSummary.totalSamples,
+                  },
+                });
+                await refreshCaseAndVault();
+              }}
+            />
           </Suspense>
         </TabsContent>
       </Tabs>
@@ -664,7 +904,7 @@ function CaseDetailPage() {
               timezone: ext.preferences.timezone,
             }}
             onBeforeExport={() =>
-              authorizeCasePermissionServerFn({
+              pgAuthorizeCasePermissionServerFn({
                 data: { caseId, permission: "report:export" },
               }).then(() => undefined)
             }

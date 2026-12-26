@@ -18,6 +18,7 @@ import {
   Area,
   AreaChart,
   CartesianGrid,
+  Legend,
   ResponsiveContainer,
   Tooltip as RechartsTooltip,
   XAxis,
@@ -607,10 +608,30 @@ export function LiveScreeningPanel({
             <div className="space-y-4">
               <div className="h-44 w-full">
                 <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={chartData} margin={{ top: 6, right: 10, left: -18, bottom: 0 }}>
+                  <AreaChart data={chartData} margin={{ top: 6, right: 10, left: -12, bottom: 16 }}>
                     <CartesianGrid strokeDasharray="3 3" opacity={0.18} />
-                    <XAxis dataKey="sample" tick={{ fontSize: 10 }} />
-                    <YAxis tick={{ fontSize: 10 }} />
+                    <XAxis
+                      dataKey="sample"
+                      tick={{ fontSize: 10 }}
+                      label={{
+                        value: "Sample",
+                        position: "insideBottom",
+                        offset: -8,
+                        fontSize: 10,
+                        fill: "var(--muted-foreground)",
+                      }}
+                    />
+                    <YAxis
+                      tick={{ fontSize: 10 }}
+                      label={{
+                        value: "%",
+                        angle: -90,
+                        position: "insideLeft",
+                        offset: 18,
+                        fontSize: 10,
+                        fill: "var(--muted-foreground)",
+                      }}
+                    />
                     <RechartsTooltip
                       contentStyle={{
                         backgroundColor: "var(--popover)",
@@ -619,6 +640,7 @@ export function LiveScreeningPanel({
                         fontSize: "12px",
                       }}
                     />
+                    <Legend wrapperStyle={{ fontSize: "11px", paddingTop: "4px" }} />
                     <Area
                       type="monotone"
                       dataKey="audioRms"
@@ -626,6 +648,7 @@ export function LiveScreeningPanel({
                       stroke="var(--chart-1)"
                       fill="var(--chart-1)"
                       fillOpacity={0.16}
+                      connectNulls={false}
                     />
                     <Area
                       type="monotone"
@@ -634,6 +657,7 @@ export function LiveScreeningPanel({
                       stroke="var(--chart-2)"
                       fill="var(--chart-2)"
                       fillOpacity={0.14}
+                      connectNulls={false}
                     />
                   </AreaChart>
                 </ResponsiveContainer>

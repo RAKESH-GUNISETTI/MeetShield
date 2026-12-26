@@ -78,6 +78,9 @@ function CasesPage() {
   const text = (key: WorkspaceCopyKey, values?: Record<string, string | number>) =>
     workspaceText(language, key, values);
   const safePage = clampCasePage(page, data.count, data.pageSize);
+  const warmCaseDetailChunk = () => {
+    void import("@/components/ForensicAnalyzerPanel");
+  };
 
   useEffect(() => {
     document.title = `${workspaceText(language, "Case Files page title")} | MeetShield`;
@@ -103,7 +106,7 @@ function CasesPage() {
           search: toCaseListUrlSearch({ q: nextSearch, status, page: 0 }),
         });
       }
-    }, 250);
+    }, 150);
     return () => window.clearTimeout(timer);
   }, [navigate, search, searchInput, status]);
 
@@ -121,7 +124,8 @@ function CasesPage() {
     setSaving(true);
     try {
       const created = await createCase({ title, sourceContext });
-      await queryClient.invalidateQueries({ queryKey: ["meetshield"] });
+      void queryClient.invalidateQueries({ queryKey: ["meetshield", "dashboard"] });
+      void queryClient.invalidateQueries({ queryKey: ["meetshield", "cases"] });
       setCreateOpen(false);
       toast.success(text("Case file created."));
       await navigate({ to: "/cases/$caseId", params: { caseId: created.id } });
@@ -192,6 +196,9 @@ function CasesPage() {
                 key={caseFile.id}
                 to="/cases/$caseId"
                 params={{ caseId: caseFile.id }}
+                preload="intent"
+                onMouseEnter={warmCaseDetailChunk}
+                onFocus={warmCaseDetailChunk}
                 className="grid gap-3 py-4 transition-colors hover:bg-accent/30 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center sm:px-3"
               >
                 <div className="min-w-0">

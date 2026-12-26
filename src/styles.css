@@ -180,7 +180,7 @@
   }
 
   html {
-    font-size: 17px;
+    font-size: 16px;
     scroll-behavior: smooth;
   }
 
@@ -189,7 +189,28 @@
     color: var(--color-foreground);
     font-family: var(--font-sans);
     font-size: 1rem;
-    line-height: 1.6;
+    line-height: 1.5;
+  }
+
+  h1 {
+    font-size: 2rem;
+    line-height: 1.25;
+  }
+
+  h2 {
+    font-size: 1.5rem;
+    line-height: 1.3;
+  }
+
+  h3 {
+    font-size: 1.25rem;
+    line-height: 1.35;
+  }
+
+  label,
+  figcaption,
+  small {
+    font-size: 0.875rem;
   }
 
   html.light body {
@@ -478,5 +499,57 @@ html.light .auth-brand-panel li {
     opacity: 1;
     transform: none;
     transition: none;
+  }
+}
+
+/*
+ * Subtle typography refinement scoped strictly to landing-page sections below
+ * the hero and the footer. The hero section, global font scale, and all
+ * authenticated workspace routes remain untouched.
+ */
+.landing-below-hero .text-4xl {
+  font-size: 2.05rem;
+  line-height: 1.18;
+}
+
+.landing-below-hero .text-3xl {
+  font-size: 1.725rem;
+  line-height: 1.24;
+}
+
+.landing-below-hero .text-2xl {
+  font-size: 1.375rem;
+  line-height: 1.3;
+}
+
+.landing-below-hero .text-xl {
+  font-size: 1.15rem;
+  line-height: 1.35;
+}
+
+.landing-below-hero .text-lg {
+  font-size: 1.03rem;
+  line-height: 1.55;
+}
+
+.landing-below-hero .text-base {
+  font-size: 0.9375rem;
+  line-height: 1.55;
+}
+
+.landing-below-hero .text-sm {
+  font-size: 0.84375rem;
+  line-height: 1.5;
+}
+
+@media (min-width: 640px) {
+  .landing-below-hero .sm\:text-4xl {
+    font-size: 2.05rem;
+    line-height: 1.18;
+  }
+
+  .landing-below-hero .sm\:text-lg {
+    font-size: 1.03rem;
+    line-height: 1.55;
   }
 }

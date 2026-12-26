@@ -33,6 +33,12 @@ export interface PretrainedModelCandidate {
   blockingReason: string;
 }
 
+export type ScreeningFrameScore = {
+  timestampSec: number | null;
+  rawLogit: number;
+  score: number;
+};
+
 export interface ModelScreeningBranchState {
   modality: ScreeningModality;
   status: "AVAILABLE" | "UNAVAILABLE";
@@ -41,8 +47,47 @@ export interface ModelScreeningBranchState {
   secondaryLogit?: number | null | undefined;
   inferenceMs?: number | null | undefined;
   label: string | null;
+  sampleCount?: number | undefined;
+  frameScores?: ScreeningFrameScore[] | undefined;
   candidate: PretrainedModelCandidate;
   failureReason: string | null;
+}
+
+export type ScreeningOutcomeCategory =
+  | "POTENTIAL_MANIPULATION_INDICATORS"
+  | "NO_SUPPORTED_INDICATORS"
+  | "INCONCLUSIVE_INSUFFICIENT_EVIDENCE"
+  | "ANALYSIS_UNAVAILABLE";
+
+export function classifyScreeningOutcome(branch: {
+  status: "AVAILABLE" | "UNAVAILABLE";
+  score: number | null;
+}): {
+  category: ScreeningOutcomeCategory;
+  label: string;
+} {
+  if (branch.status !== "AVAILABLE" || branch.score === null || !Number.isFinite(branch.score)) {
+    return {
+      category: "ANALYSIS_UNAVAILABLE",
+      label: "Analysis unavailable / unsupported",
+    };
+  }
+  if (branch.score >= 0.65) {
+    return {
+      category: "POTENTIAL_MANIPULATION_INDICATORS",
+      label: "Potential manipulation indicators observed",
+    };
+  }
+  if (branch.score <= 0.35) {
+    return {
+      category: "NO_SUPPORTED_INDICATORS",
+      label: "No supported manipulation indicators observed",
+    };
+  }
+  return {
+    category: "INCONCLUSIVE_INSUFFICIENT_EVIDENCE",
+    label: "Inconclusive / insufficient evidence",
+  };
 }
 
 export interface ModelScreeningSnapshot {
@@ -445,6 +490,86 @@ export class BrowserModelScreeningRunner {
     }
   }
 
+  async scoreVisualSamples(
+    samples: Array<{ tensorData: Float32Array; timestampSec: number | null }>,
+    signal?: AbortSignal,
+  ): Promise<ModelScreeningBranchState> {
+    if (samples.length === 0) {
+      return {
+        modality: "VISUAL_DEEPFAKE_SCREENING",
+        status: "UNAVAILABLE",
+        score: null,
+        rawLogit: null,
+        label: null,
+        sampleCount: 0,
+        candidate: MODEL_SCREENING_CANDIDATES.VISUAL_DEEPFAKE_SCREENING,
+        failureReason: "No visual frames were available for local ONNX screening.",
+      };
+    }
+    const bounded = samples.slice(0, 3);
+    const frameScores: ScreeningFrameScore[] = [];
+    let totalInferenceMs = 0;
+    let lastFailure: string | null = null;
+
+    for (const sample of bounded) {
+      throwIfAborted(signal);
+      const res = await this.scoreVisualTensor(sample.tensorData, signal);
+      if (res.status === "AVAILABLE" && res.score !== null && res.rawLogit !== null) {
+        frameScores.push({
+          timestampSec: sample.timestampSec,
+          rawLogit: res.rawLogit,
+          score: res.score,
+        });
+        totalInferenceMs += res.inferenceMs ?? 0;
+      } else {
+        lastFailure = res.failureReason;
+      }
+    }
+
+    if (frameScores.length === 0) {
+      const branch: ModelScreeningBranchState = {
+        modality: "VISUAL_DEEPFAKE_SCREENING",
+        status: "UNAVAILABLE",
+        score: null,
+        rawLogit: null,
+        label: null,
+        sampleCount: 0,
+        candidate: MODEL_SCREENING_CANDIDATES.VISUAL_DEEPFAKE_SCREENING,
+        failureReason:
+          lastFailure ?? "Visual ONNX screening did not complete on any sampled frame.",
+      };
+      this.snapshot = {
+        ...this.snapshot,
+        evaluatedAtIso: new Date().toISOString(),
+        visual: branch,
+      };
+      return branch;
+    }
+
+    const meanScore = frameScores.reduce((acc, item) => acc + item.score, 0) / frameScores.length;
+    const meanLogit =
+      frameScores.reduce((acc, item) => acc + item.rawLogit, 0) / frameScores.length;
+    const branch: ModelScreeningBranchState = {
+      modality: "VISUAL_DEEPFAKE_SCREENING",
+      status: "AVAILABLE",
+      score: meanScore,
+      rawLogit: meanLogit,
+      inferenceMs: Math.round(totalInferenceMs),
+      label: meanScore >= 0.5 ? "ELEVATED_SYNTHETIC_SIGNAL" : "LOW_SYNTHETIC_SIGNAL",
+      sampleCount: frameScores.length,
+      frameScores,
+      candidate: MODEL_SCREENING_CANDIDATES.VISUAL_DEEPFAKE_SCREENING,
+      failureReason: null,
+    };
+    this.snapshot = {
+      ...this.snapshot,
+      evaluatedAtIso: new Date().toISOString(),
+      visual: branch,
+      summary: `Browser-local ONNX screening evaluated across ${frameScores.length} frame sample(s).`,
+    };
+    return branch;
+  }
+
   async scoreVisualTensor(
     tensorData: Float32Array,
     signal?: AbortSignal,
@@ -722,6 +847,16 @@ export function buildModelScreeningEvidenceRecords(
         assetStatus: snapshot.visual.candidate.assetStatus,
         inferenceMs: snapshot.visual.inferenceMs ?? null,
         rawLogit: snapshot.visual.rawLogit,
+        sampleCount: snapshot.visual.sampleCount ?? (visualAvailable ? 1 : 0),
+        frameScoreSummary:
+          snapshot.visual.frameScores && snapshot.visual.frameScores.length > 0
+            ? snapshot.visual.frameScores
+                .map(
+                  (f) =>
+                    `${f.timestampSec !== null ? `${f.timestampSec.toFixed(1)}s` : "frame"}:${f.score.toFixed(3)}`,
+                )
+                .join(", ")
+            : null,
       },
     },
     explanation: {

@@ -1,0 +1,43 @@
+{
+  "schema_version": "meetshield-ml-train-config-v1",
+  "model_name": "face_swap_vit_small_384",
+  "version": "scaffold-v0",
+  "seed": 42,
+  "architecture": {
+    "family": "vit_small_patch16_384",
+    "input_name": "pixel_values",
+    "input_shape": [1, 3, 384, 384],
+    "input_dtype": "float32",
+    "output_name": "logits",
+    "output_shape": [1, 1],
+    "output_dtype": "float32",
+    "output_semantics": "single_synthetic_logit"
+  },
+  "preprocessing": {
+    "version": "commfor-clip-resize440-crop384-nchw-v1",
+    "resize_short_edge": 440,
+    "crop_size": 384,
+    "face_roi_margin": 0.25,
+    "channel_order": "NCHW",
+    "color_space": "RGB",
+    "dtype": "float32",
+    "clip_mean": [0.48145466, 0.4578275, 0.40821073],
+    "clip_std": [0.26862954, 0.26130258, 0.27577711]
+  },
+  "training": {
+    "epochs": 2,
+    "batch_size": 8,
+    "learning_rate": 0.0001,
+    "weight_decay": 0.01,
+    "early_stopping_patience": 3,
+    "gradient_clip_norm": 1.0,
+    "source_group_split": true
+  },
+  "export": {
+    "opset_version": 17,
+    "parity_max_abs_tol": 0.001,
+    "parity_mean_abs_tol": 0.0001,
+    "protected_paths": ["public/models"]
+  },
+  "artifacts_root": "ml_pipeline/artifacts"
+}

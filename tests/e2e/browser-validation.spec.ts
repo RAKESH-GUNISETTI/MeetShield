@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { installSimulatedSupabase, supabaseOrigin } from "./simulated-supabase";
+import { installPostgresFixture } from "./pg-fixture";
 
 test("public landing route renders and does not overflow", async ({ page }) => {
   await page.goto("/");
@@ -34,7 +34,7 @@ test("public landing route renders and does not overflow", async ({ page }) => {
   expect(faviconMask.centerAlpha).toBeGreaterThan(0);
   const brandLogo = page.locator('header a[href="/"] img[src="/meetshield-logo.png"]');
   await expect(brandLogo).toBeVisible();
-  await expect(brandLogo).toHaveJSProperty("naturalWidth", 384);
+  await expect(brandLogo).toHaveJSProperty("naturalWidth", 560);
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
@@ -81,7 +81,7 @@ test("auth branding follows the logo palette in light and dark themes", async ({
 });
 
 test("Spanish dark mode remains usable at 375px and 768px", async ({ page }) => {
-  await installSimulatedSupabase(page, "es");
+  await installPostgresFixture(page, "es");
   await page.addInitScript(() => {
     localStorage.setItem("meetshield.theme", "dark");
     localStorage.setItem("meetshield.publicLanguage", "es");
@@ -229,36 +229,62 @@ test("auth route exposes only email and Google and callback handles denial", asy
   await expect(page.getByRole("alert")).toContainText(/cancelled|denied/i, { timeout: 15_000 });
 });
 
-test("auth route recovers cleanly when a stored session is rejected", async ({ page }) => {
-  await installSimulatedSupabase(page);
-  const authUserRequests: string[] = [];
-  await page.route("**/auth/v1/user", async (route) => {
-    const request = route.request();
-    const headers = {
-      "access-control-allow-origin": "*",
-      "access-control-allow-methods": "GET, OPTIONS",
-      "access-control-allow-headers": "apikey, authorization, x-client-info",
-      "content-type": "application/json",
-    };
-    if (request.method() === "OPTIONS") {
-      await route.fulfill({ status: 204, headers });
-      return;
-    }
-
-    authUserRequests.push(request.method());
-    await route.fulfill({
-      status: 401,
-      headers,
-      body: JSON.stringify({ code: "session_not_found", message: "Auth session missing" }),
-    });
-  });
+test("auth route recovers cleanly when no valid PostgreSQL session cookie exists", async ({
+  page,
+}) => {
+  await page.context().clearCookies();
+  await page.context().addCookies([
+    {
+      name: "better-auth.session_token",
+      value: "invalid-expired-token",
+      url: "http://127.0.0.1:4179",
+      httpOnly: true,
+      sameSite: "Lax",
+    },
+  ]);
 
   await page.goto("/auth", { waitUntil: "domcontentloaded" });
   await expect(page.getByText("Initializing forensic vault")).toBeHidden({ timeout: 30_000 });
   await expect(page.getByRole("main")).toBeVisible({ timeout: 30_000 });
-  expect(authUserRequests).toContain("GET");
   await expect(page).toHaveURL(/\/auth$/);
   await expect(page.getByLabel("Email address")).toBeVisible();
+});
+
+test("meets automated accessibility checks across landing, auth, and 320px viewports", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("main")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+  const landingOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(landingOverflow).toBeLessThanOrEqual(1);
+
+  await page.goto("/auth", { waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("main")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+  const unnamedControls = await page.evaluate(() => {
+    const els = [...document.querySelectorAll("button, a[href], input, select, textarea")];
+    return els
+      .filter((el) => {
+        const htmlEl = el as HTMLElement;
+        if (htmlEl.offsetParent === null) return false;
+        const aria = htmlEl.getAttribute("aria-label")?.trim();
+        const text = htmlEl.innerText?.trim();
+        const id = htmlEl.getAttribute("id");
+        const label = id ? document.querySelector(`label[for="${CSS.escape(id)}"]`) : null;
+        return !aria && !text && !label?.textContent?.trim();
+      })
+      .map((el) => el.outerHTML.slice(0, 100));
+  });
+  expect(unnamedControls).toEqual([]);
+  const authOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(authOverflow).toBeLessThanOrEqual(1);
 });
 
 test("theme menu supports keyboard navigation, Escape/outside close and persistence", async ({
@@ -318,7 +344,7 @@ for (const [width, height] of [
     await expect(page.getByText("Initializing forensic vault")).toBeHidden({ timeout: 30_000 });
     const brandLogo = page.locator('header a[href="/"] img[src="/meetshield-logo.png"]');
     await expect(brandLogo).toBeVisible();
-    await expect(brandLogo).toHaveJSProperty("naturalWidth", 384);
+    await expect(brandLogo).toHaveJSProperty("naturalWidth", 560);
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
@@ -390,7 +416,10 @@ test("CSP/device validation records headers and browser violations honestly", as
   const connectSource = csp
     ?.split(";")
     .find((directive) => directive.trim().startsWith("connect-src"));
-  if (connectSource) expect(connectSource).toContain(supabaseOrigin);
+  if (connectSource) {
+    expect(connectSource).toContain("'self'");
+    expect(connectSource).not.toContain("supabase");
+  }
 });
 
 test("enforces MeetShield-only landing title and Page | MeetShield on other routes", async ({

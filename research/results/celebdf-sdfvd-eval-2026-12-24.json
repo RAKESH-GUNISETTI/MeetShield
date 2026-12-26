@@ -1,0 +1,1049 @@
+{
+  "schemaVersion": "meetshield-scientific-eval-v2",
+  "generatedAt": "2026-12-24T06:30:24.298Z",
+  "seed": 20261224,
+  "environment": {
+    "node": "v24.11.0",
+    "platform": "win32-x64",
+    "runtime": "onnxruntime-web/wasm (single-threaded CPU parity with browser)",
+    "ffmpegAvailable": true,
+    "elapsedSec": 1378.7,
+    "peakRssMb": 106.5,
+    "totalFramesScored": 1428,
+    "meanInferenceMsPerFrame": 763.7
+  },
+  "model": {
+    "modelId": "community-forensics-vit-int8",
+    "assetPath": "public/models/community-forensics-vit-int8.onnx",
+    "sha256": "968f113f1107d58bfc73444b6e87020e2d541780ad43b7a1ac3e3b18b86c2bbd",
+    "sizeBytes": 23028026,
+    "trainableDirectly": false,
+    "note": "INT8 dynamic-quantized ONNX inference export; fine-tuning backbone requires upstream float32 PyTorch checkpoint."
+  },
+  "audioBranchStatus": {
+    "status": "NOT_EVALUABLE_VIDEO_ONLY_DATASETS",
+    "videosWithAudioTrack": 0,
+    "totalEvaluatedVideos": 386
+  },
+  "splitIntegrity": {
+    "celebCalibN": 120,
+    "celebTestN": 160,
+    "sdfvdAllN": 106,
+    "calibVsTestVideoPathOverlap": 0,
+    "calibVsTestSha256Overlap": 0,
+    "calibVsTestSharedActorVideos": 96,
+    "sdfvdZeroShotActorDisjoint": true,
+    "failuresCount": 0,
+    "failures": []
+  },
+  "experiment1_aggregationComparison": {
+    "celeb_calib": {
+      "single_50pct": {
+        "n": 120,
+        "threshold": 0.5,
+        "tp": 7,
+        "tn": 59,
+        "fp": 1,
+        "fn": 53,
+        "accuracy": 0.55,
+        "precision": 0.875,
+        "recall": 0.1167,
+        "f1": 0.2059,
+        "fpr": 0.0167,
+        "fnr": 0.8833,
+        "rocAuc": 0.5919,
+        "prAuc": 0.6466,
+        "brier": 0.4192,
+        "ece10": 0.4266
+      },
+      "mean_3frames_prob": {
+        "n": 120,
+        "threshold": 0.5,
+        "tp": 4,
+        "tn": 59,
+        "fp": 1,
+        "fn": 56,
+        "accuracy": 0.525,
+        "precision": 0.8,
+        "recall": 0.0667,
+        "f1": 0.1231,
+        "fpr": 0.0167,
+        "fnr": 0.9333,
+        "rocAuc": 0.6028,
+        "prAuc": 0.6162,
+        "brier": 0.4237,
+        "ece10": 0.4383
+      },
+      "prob_of_mean_logit": {
+        "n": 120,
+        "threshold": 0.5,
+        "tp": 4,
+        "tn": 59,
+        "fp": 1,
+        "fn": 56,
+        "accuracy": 0.525,
+        "precision": 0.8,
+        "recall": 0.0667,
+        "f1": 0.1231,
+        "fpr": 0.0167,
+        "fnr": 0.9333,
+        "rocAuc": 0.6328,
+        "prAuc": 0.6346,
+        "brier": 0.4421,
+        "ece10": 0.4584
+      },
+      "median_3frames_prob": {
+        "n": 120,
+        "threshold": 0.5,
+        "tp": 5,
+        "tn": 59,
+        "fp": 1,
+        "fn": 55,
+        "accuracy": 0.5333,
+        "precision": 0.8333,
+        "recall": 0.0833,
+        "f1": 0.1515,
+        "fpr": 0.0167,
+        "fnr": 0.9167,
+        "rocAuc": 0.6394,
+        "prAuc": 0.634,
+        "brier": 0.4415,
+        "ece10": 0.4553
+      },
+      "max_3frames_prob": {
+        "n": 120,
+        "threshold": 0.5,
+        "tp": 9,
+        "tn": 56,
+        "fp": 4,
+        "fn": 51,
+        "accuracy": 0.5417,
+        "precision": 0.6923,
+        "recall": 0.15,
+        "f1": 0.2466,
+        "fpr": 0.0667,
+        "fnr": 0.85,
+        "rocAuc": 0.5958,
+        "prAuc": 0.5927,
+        "brier": 0.3944,
+        "ece10": 0.3917
+      }
+    },
+    "celeb_test": {
+      "single_50pct": {
+        "n": 160,
+        "threshold": 0.5,
+        "tp": 4,
+        "tn": 69,
+        "fp": 11,
+        "fn": 76,
+        "accuracy": 0.4562,
+        "precision": 0.2667,
+        "recall": 0.05,
+        "f1": 0.0842,
+        "fpr": 0.1375,
+        "fnr": 0.95,
+        "rocAuc": 0.4814,
+        "prAuc": 0.4757,
+        "brier": 0.4776,
+        "ece10": 0.4767
+      },
+      "mean_3frames_prob": {
+        "n": 160,
+        "threshold": 0.5,
+        "tp": 3,
+        "tn": 76,
+        "fp": 4,
+        "fn": 77,
+        "accuracy": 0.4938,
+        "precision": 0.4286,
+        "recall": 0.0375,
+        "f1": 0.069,
+        "fpr": 0.05,
+        "fnr": 0.9625,
+        "rocAuc": 0.4795,
+        "prAuc": 0.4891,
+        "brier": 0.4548,
+        "ece10": 0.4498
+      },
+      "prob_of_mean_logit": {
+        "n": 160,
+        "threshold": 0.5,
+        "tp": 3,
+        "tn": 76,
+        "fp": 4,
+        "fn": 77,
+        "accuracy": 0.4938,
+        "precision": 0.4286,
+        "recall": 0.0375,
+        "f1": 0.069,
+        "fpr": 0.05,
+        "fnr": 0.9625,
+        "rocAuc": 0.4908,
+        "prAuc": 0.4925,
+        "brier": 0.4643,
+        "ece10": 0.4497
+      },
+      "median_3frames_prob": {
+        "n": 160,
+        "threshold": 0.5,
+        "tp": 5,
+        "tn": 74,
+        "fp": 6,
+        "fn": 75,
+        "accuracy": 0.4938,
+        "precision": 0.4545,
+        "recall": 0.0625,
+        "f1": 0.1099,
+        "fpr": 0.075,
+        "fnr": 0.9375,
+        "rocAuc": 0.4953,
+        "prAuc": 0.4873,
+        "brier": 0.4668,
+        "ece10": 0.4594
+      },
+      "max_3frames_prob": {
+        "n": 160,
+        "threshold": 0.5,
+        "tp": 9,
+        "tn": 57,
+        "fp": 23,
+        "fn": 71,
+        "accuracy": 0.4125,
+        "precision": 0.2813,
+        "recall": 0.1125,
+        "f1": 0.1607,
+        "fpr": 0.2875,
+        "fnr": 0.8875,
+        "rocAuc": 0.47,
+        "prAuc": 0.4642,
+        "brier": 0.4747,
+        "ece10": 0.4902
+      }
+    },
+    "sdfvd_all": {
+      "single_50pct": {
+        "n": 106,
+        "threshold": 0.5,
+        "tp": 15,
+        "tn": 48,
+        "fp": 5,
+        "fn": 38,
+        "accuracy": 0.5943,
+        "precision": 0.75,
+        "recall": 0.283,
+        "f1": 0.411,
+        "fpr": 0.0943,
+        "fnr": 0.717,
+        "rocAuc": 0.6928,
+        "prAuc": 0.7232,
+        "brier": 0.3337,
+        "ece10": 0.3244
+      },
+      "mean_3frames_prob": {
+        "n": 106,
+        "threshold": 0.5,
+        "tp": 15,
+        "tn": 51,
+        "fp": 2,
+        "fn": 38,
+        "accuracy": 0.6226,
+        "precision": 0.8824,
+        "recall": 0.283,
+        "f1": 0.4286,
+        "fpr": 0.0377,
+        "fnr": 0.717,
+        "rocAuc": 0.7497,
+        "prAuc": 0.7756,
+        "brier": 0.2894,
+        "ece10": 0.2792
+      },
+      "prob_of_mean_logit": {
+        "n": 106,
+        "threshold": 0.5,
+        "tp": 17,
+        "tn": 50,
+        "fp": 3,
+        "fn": 36,
+        "accuracy": 0.6321,
+        "precision": 0.85,
+        "recall": 0.3208,
+        "f1": 0.4658,
+        "fpr": 0.0566,
+        "fnr": 0.6792,
+        "rocAuc": 0.7287,
+        "prAuc": 0.768,
+        "brier": 0.3136,
+        "ece10": 0.319
+      },
+      "median_3frames_prob": {
+        "n": 106,
+        "threshold": 0.5,
+        "tp": 14,
+        "tn": 50,
+        "fp": 3,
+        "fn": 39,
+        "accuracy": 0.6038,
+        "precision": 0.8235,
+        "recall": 0.2642,
+        "f1": 0.4,
+        "fpr": 0.0566,
+        "fnr": 0.7358,
+        "rocAuc": 0.701,
+        "prAuc": 0.7444,
+        "brier": 0.3213,
+        "ece10": 0.3273
+      },
+      "max_3frames_prob": {
+        "n": 106,
+        "threshold": 0.5,
+        "tp": 26,
+        "tn": 44,
+        "fp": 9,
+        "fn": 27,
+        "accuracy": 0.6604,
+        "precision": 0.7429,
+        "recall": 0.4906,
+        "f1": 0.5909,
+        "fpr": 0.1698,
+        "fnr": 0.5094,
+        "rocAuc": 0.749,
+        "prAuc": 0.7732,
+        "brier": 0.2534,
+        "ece10": 0.229
+      }
+    }
+  },
+  "experiment2_calibrationAndThresholdTuning": {
+    "plattModel": {
+      "features": ["meanLogit"],
+      "weights": [0.446193],
+      "bias": 0.002856,
+      "featureMeans": [-5.47944],
+      "featureStds": [2.79391],
+      "youdenThresholdOnCalib": {
+        "threshold": 0.485,
+        "youdenJ": 0.2334
+      }
+    },
+    "meta4Model": {
+      "features": ["meanLogit", "minLogit", "maxLogit", "stdLogit"],
+      "weights": [0.196616, 0.192111, 0.08965, -0.206046],
+      "bias": 0.004146,
+      "featureMeans": [-5.47944, -6.998957, -3.842656, 1.347044],
+      "featureStds": [2.79391, 2.707659, 3.141255, 0.814997],
+      "youdenThresholdOnCalib": {
+        "threshold": 0.525,
+        "youdenJ": 0.25
+      }
+    },
+    "uncalibratedRawYoudenOnCalib": {
+      "threshold": 0.11,
+      "youdenJ": 0.15
+    },
+    "metrics": {
+      "celeb_calib": {
+        "raw_050": {
+          "n": 120,
+          "threshold": 0.5,
+          "tp": 4,
+          "tn": 59,
+          "fp": 1,
+          "fn": 56,
+          "accuracy": 0.525,
+          "precision": 0.8,
+          "recall": 0.0667,
+          "f1": 0.1231,
+          "fpr": 0.0167,
+          "fnr": 0.9333,
+          "rocAuc": 0.6028,
+          "prAuc": 0.6162,
+          "brier": 0.4237,
+          "ece10": 0.4383
+        },
+        "raw_youden": {
+          "n": 120,
+          "threshold": 0.11,
+          "tp": 17,
+          "tn": 52,
+          "fp": 8,
+          "fn": 43,
+          "accuracy": 0.575,
+          "precision": 0.68,
+          "recall": 0.2833,
+          "f1": 0.4,
+          "fpr": 0.1333,
+          "fnr": 0.7167,
+          "rocAuc": 0.6028,
+          "prAuc": 0.6162,
+          "brier": 0.4237,
+          "ece10": 0.4383
+        },
+        "platt_050": {
+          "n": 120,
+          "threshold": 0.5,
+          "tp": 34,
+          "tn": 39,
+          "fp": 21,
+          "fn": 26,
+          "accuracy": 0.6083,
+          "precision": 0.6182,
+          "recall": 0.5667,
+          "f1": 0.5913,
+          "fpr": 0.35,
+          "fnr": 0.4333,
+          "rocAuc": 0.6328,
+          "prAuc": 0.6346,
+          "brier": 0.2377,
+          "ece10": 0.0535
+        },
+        "platt_youden": {
+          "n": 120,
+          "threshold": 0.485,
+          "tp": 37,
+          "tn": 37,
+          "fp": 23,
+          "fn": 23,
+          "accuracy": 0.6167,
+          "precision": 0.6167,
+          "recall": 0.6167,
+          "f1": 0.6167,
+          "fpr": 0.3833,
+          "fnr": 0.3833,
+          "rocAuc": 0.6328,
+          "prAuc": 0.6346,
+          "brier": 0.2377,
+          "ece10": 0.0535
+        },
+        "meta4_050": {
+          "n": 120,
+          "threshold": 0.5,
+          "tp": 34,
+          "tn": 38,
+          "fp": 22,
+          "fn": 26,
+          "accuracy": 0.6,
+          "precision": 0.6071,
+          "recall": 0.5667,
+          "f1": 0.5862,
+          "fpr": 0.3667,
+          "fnr": 0.4333,
+          "rocAuc": 0.6503,
+          "prAuc": 0.6516,
+          "brier": 0.2338,
+          "ece10": 0.052
+        },
+        "meta4_youden": {
+          "n": 120,
+          "threshold": 0.525,
+          "tp": 31,
+          "tn": 44,
+          "fp": 16,
+          "fn": 29,
+          "accuracy": 0.625,
+          "precision": 0.6596,
+          "recall": 0.5167,
+          "f1": 0.5794,
+          "fpr": 0.2667,
+          "fnr": 0.4833,
+          "rocAuc": 0.6503,
+          "prAuc": 0.6516,
+          "brier": 0.2338,
+          "ece10": 0.052
+        }
+      },
+      "celeb_test": {
+        "raw_050": {
+          "n": 160,
+          "threshold": 0.5,
+          "tp": 3,
+          "tn": 76,
+          "fp": 4,
+          "fn": 77,
+          "accuracy": 0.4938,
+          "precision": 0.4286,
+          "recall": 0.0375,
+          "f1": 0.069,
+          "fpr": 0.05,
+          "fnr": 0.9625,
+          "rocAuc": 0.4795,
+          "prAuc": 0.4891,
+          "brier": 0.4548,
+          "ece10": 0.4498
+        },
+        "raw_youden": {
+          "n": 160,
+          "threshold": 0.11,
+          "tp": 18,
+          "tn": 54,
+          "fp": 26,
+          "fn": 62,
+          "accuracy": 0.45,
+          "precision": 0.4091,
+          "recall": 0.225,
+          "f1": 0.2903,
+          "fpr": 0.325,
+          "fnr": 0.775,
+          "rocAuc": 0.4795,
+          "prAuc": 0.4891,
+          "brier": 0.4548,
+          "ece10": 0.4498
+        },
+        "platt_050": {
+          "n": 160,
+          "threshold": 0.5,
+          "tp": 45,
+          "tn": 37,
+          "fp": 43,
+          "fn": 35,
+          "accuracy": 0.5125,
+          "precision": 0.5114,
+          "recall": 0.5625,
+          "f1": 0.5357,
+          "fpr": 0.5375,
+          "fnr": 0.4375,
+          "rocAuc": 0.4908,
+          "prAuc": 0.4925,
+          "brier": 0.2665,
+          "ece10": 0.0944
+        },
+        "platt_youden": {
+          "n": 160,
+          "threshold": 0.485,
+          "tp": 48,
+          "tn": 34,
+          "fp": 46,
+          "fn": 32,
+          "accuracy": 0.5125,
+          "precision": 0.5106,
+          "recall": 0.6,
+          "f1": 0.5517,
+          "fpr": 0.575,
+          "fnr": 0.4,
+          "rocAuc": 0.4908,
+          "prAuc": 0.4925,
+          "brier": 0.2665,
+          "ece10": 0.0944
+        },
+        "meta4_050": {
+          "n": 160,
+          "threshold": 0.5,
+          "tp": 44,
+          "tn": 31,
+          "fp": 49,
+          "fn": 36,
+          "accuracy": 0.4688,
+          "precision": 0.4731,
+          "recall": 0.55,
+          "f1": 0.5087,
+          "fpr": 0.6125,
+          "fnr": 0.45,
+          "rocAuc": 0.4992,
+          "prAuc": 0.5359,
+          "brier": 0.2628,
+          "ece10": 0.1326
+        },
+        "meta4_youden": {
+          "n": 160,
+          "threshold": 0.525,
+          "tp": 38,
+          "tn": 39,
+          "fp": 41,
+          "fn": 42,
+          "accuracy": 0.4813,
+          "precision": 0.481,
+          "recall": 0.475,
+          "f1": 0.478,
+          "fpr": 0.5125,
+          "fnr": 0.525,
+          "rocAuc": 0.4992,
+          "prAuc": 0.5359,
+          "brier": 0.2628,
+          "ece10": 0.1326
+        }
+      },
+      "sdfvd_all": {
+        "raw_050": {
+          "n": 106,
+          "threshold": 0.5,
+          "tp": 15,
+          "tn": 51,
+          "fp": 2,
+          "fn": 38,
+          "accuracy": 0.6226,
+          "precision": 0.8824,
+          "recall": 0.283,
+          "f1": 0.4286,
+          "fpr": 0.0377,
+          "fnr": 0.717,
+          "rocAuc": 0.7497,
+          "prAuc": 0.7756,
+          "brier": 0.2894,
+          "ece10": 0.2792
+        },
+        "raw_youden": {
+          "n": 106,
+          "threshold": 0.11,
+          "tp": 35,
+          "tn": 39,
+          "fp": 14,
+          "fn": 18,
+          "accuracy": 0.6981,
+          "precision": 0.7143,
+          "recall": 0.6604,
+          "f1": 0.6863,
+          "fpr": 0.2642,
+          "fnr": 0.3396,
+          "rocAuc": 0.7497,
+          "prAuc": 0.7756,
+          "brier": 0.2894,
+          "ece10": 0.2792
+        },
+        "platt_050": {
+          "n": 106,
+          "threshold": 0.5,
+          "tp": 45,
+          "tn": 19,
+          "fp": 34,
+          "fn": 8,
+          "accuracy": 0.6038,
+          "precision": 0.5696,
+          "recall": 0.8491,
+          "f1": 0.6818,
+          "fpr": 0.6415,
+          "fnr": 0.1509,
+          "rocAuc": 0.7287,
+          "prAuc": 0.768,
+          "brier": 0.2204,
+          "ece10": 0.1009
+        },
+        "platt_youden": {
+          "n": 106,
+          "threshold": 0.485,
+          "tp": 46,
+          "tn": 18,
+          "fp": 35,
+          "fn": 7,
+          "accuracy": 0.6038,
+          "precision": 0.5679,
+          "recall": 0.8679,
+          "f1": 0.6866,
+          "fpr": 0.6604,
+          "fnr": 0.1321,
+          "rocAuc": 0.7287,
+          "prAuc": 0.768,
+          "brier": 0.2204,
+          "ece10": 0.1009
+        },
+        "meta4_050": {
+          "n": 106,
+          "threshold": 0.5,
+          "tp": 41,
+          "tn": 23,
+          "fp": 30,
+          "fn": 12,
+          "accuracy": 0.6038,
+          "precision": 0.5775,
+          "recall": 0.7736,
+          "f1": 0.6613,
+          "fpr": 0.566,
+          "fnr": 0.2264,
+          "rocAuc": 0.6682,
+          "prAuc": 0.7154,
+          "brier": 0.2323,
+          "ece10": 0.0899
+        },
+        "meta4_youden": {
+          "n": 106,
+          "threshold": 0.525,
+          "tp": 35,
+          "tn": 24,
+          "fp": 29,
+          "fn": 18,
+          "accuracy": 0.5566,
+          "precision": 0.5469,
+          "recall": 0.6604,
+          "f1": 0.5983,
+          "fpr": 0.5472,
+          "fnr": 0.3396,
+          "rocAuc": 0.6682,
+          "prAuc": 0.7154,
+          "brier": 0.2323,
+          "ece10": 0.0899
+        }
+      }
+    },
+    "confidenceIntervals95": {
+      "celeb_test_raw_rocAuc": {
+        "lower95": 0.3941,
+        "upper95": 0.5716
+      },
+      "celeb_test_platt_brier": {
+        "lower95": 0.2488,
+        "upper95": 0.2842
+      },
+      "celeb_test_meta4_rocAuc": {
+        "lower95": 0.414,
+        "upper95": 0.5878
+      },
+      "sdfvd_all_raw_rocAuc": {
+        "lower95": 0.6498,
+        "upper95": 0.8371
+      },
+      "sdfvd_all_platt_brier": {
+        "lower95": 0.1968,
+        "upper95": 0.2446
+      },
+      "sdfvd_all_meta4_rocAuc": {
+        "lower95": 0.5643,
+        "upper95": 0.765
+      }
+    },
+    "abstentionBands": {
+      "defaultRaw_035_065": {
+        "celeb_calib": {
+          "lowThreshold": 0.35,
+          "highThreshold": 0.65,
+          "total": 120,
+          "passCount": 111,
+          "failCount": 3,
+          "uncertainCount": 6,
+          "coverage": 0.95,
+          "abstentionRate": 0.05,
+          "selectiveAccuracy": 0.5263
+        },
+        "celeb_test": {
+          "lowThreshold": 0.35,
+          "highThreshold": 0.65,
+          "total": 160,
+          "passCount": 142,
+          "failCount": 3,
+          "uncertainCount": 15,
+          "coverage": 0.9063,
+          "abstentionRate": 0.0938,
+          "selectiveAccuracy": 0.4897
+        },
+        "sdfvd_all": {
+          "lowThreshold": 0.35,
+          "highThreshold": 0.65,
+          "total": 106,
+          "passCount": 80,
+          "failCount": 13,
+          "uncertainCount": 13,
+          "coverage": 0.8774,
+          "abstentionRate": 0.1226,
+          "selectiveAccuracy": 0.6452
+        }
+      },
+      "plattCalibBand": {
+        "low": 0.225,
+        "high": 0.775,
+        "calibStats": {
+          "lowThreshold": 0.225,
+          "highThreshold": 0.775,
+          "total": 120,
+          "passCount": 0,
+          "failCount": 1,
+          "uncertainCount": 119,
+          "coverage": 0.0083,
+          "abstentionRate": 0.9917,
+          "selectiveAccuracy": 1
+        },
+        "celeb_test": {
+          "lowThreshold": 0.225,
+          "highThreshold": 0.775,
+          "total": 160,
+          "passCount": 0,
+          "failCount": 1,
+          "uncertainCount": 159,
+          "coverage": 0.0063,
+          "abstentionRate": 0.9938,
+          "selectiveAccuracy": 1
+        },
+        "sdfvd_all": {
+          "lowThreshold": 0.225,
+          "highThreshold": 0.775,
+          "total": 106,
+          "passCount": 0,
+          "failCount": 9,
+          "uncertainCount": 97,
+          "coverage": 0.0849,
+          "abstentionRate": 0.9151,
+          "selectiveAccuracy": 1
+        }
+      },
+      "meta4CalibBand": {
+        "low": 0.225,
+        "high": 0.775,
+        "calibStats": {
+          "lowThreshold": 0.225,
+          "highThreshold": 0.775,
+          "total": 120,
+          "passCount": 0,
+          "failCount": 2,
+          "uncertainCount": 118,
+          "coverage": 0.0167,
+          "abstentionRate": 0.9833,
+          "selectiveAccuracy": 1
+        },
+        "celeb_test": {
+          "lowThreshold": 0.225,
+          "highThreshold": 0.775,
+          "total": 160,
+          "passCount": 0,
+          "failCount": 3,
+          "uncertainCount": 157,
+          "coverage": 0.0187,
+          "abstentionRate": 0.9812,
+          "selectiveAccuracy": 1
+        },
+        "sdfvd_all": {
+          "lowThreshold": 0.225,
+          "highThreshold": 0.775,
+          "total": 106,
+          "passCount": 0,
+          "failCount": 8,
+          "uncertainCount": 98,
+          "coverage": 0.0755,
+          "abstentionRate": 0.9245,
+          "selectiveAccuracy": 0.875
+        }
+      }
+    }
+  },
+  "experiment3_compressionRobustness": {
+    "subsetSize": 30,
+    "baselineRocAuc": 0.3778,
+    "conditions": {
+      "h264_crf23": {
+        "rocAuc": 0.3956,
+        "maeProbabilityDrift": 0.0871,
+        "spearmanRankCorrelation": 0.8069,
+        "raw050": {
+          "n": 30,
+          "threshold": 0.5,
+          "tp": 2,
+          "tn": 14,
+          "fp": 1,
+          "fn": 13,
+          "accuracy": 0.5333,
+          "precision": 0.6667,
+          "recall": 0.1333,
+          "f1": 0.2222,
+          "fpr": 0.0667,
+          "fnr": 0.8667,
+          "rocAuc": 0.3956,
+          "prAuc": 0.5292,
+          "brier": 0.4219,
+          "ece10": 0.4047
+        }
+      },
+      "h264_crf36": {
+        "rocAuc": 0.4578,
+        "maeProbabilityDrift": 0.0864,
+        "spearmanRankCorrelation": 0.6974,
+        "raw050": {
+          "n": 30,
+          "threshold": 0.5,
+          "tp": 0,
+          "tn": 15,
+          "fp": 0,
+          "fn": 15,
+          "accuracy": 0.5,
+          "precision": 0,
+          "recall": 0,
+          "f1": 0,
+          "fpr": 0,
+          "fnr": 1,
+          "rocAuc": 0.4578,
+          "prAuc": 0.5383,
+          "brier": 0.4852,
+          "ece10": 0.4946
+        }
+      },
+      "h264_crf28_360p": {
+        "rocAuc": 0.3956,
+        "maeProbabilityDrift": 0.0728,
+        "spearmanRankCorrelation": 0.6943,
+        "raw050": {
+          "n": 30,
+          "threshold": 0.5,
+          "tp": 1,
+          "tn": 15,
+          "fp": 0,
+          "fn": 14,
+          "accuracy": 0.5333,
+          "precision": 1,
+          "recall": 0.0667,
+          "f1": 0.125,
+          "fpr": 0,
+          "fnr": 0.9333,
+          "rocAuc": 0.3956,
+          "prAuc": 0.4963,
+          "brier": 0.4624,
+          "ece10": 0.4694
+        }
+      }
+    }
+  },
+  "failureAnalysis": {
+    "celeb_test": {
+      "worstFalsePositives": [
+        {
+          "relativePath": "YouTube-real/00288.mp4",
+          "meanScore": 0.6791,
+          "plattScore": 0.7477,
+          "logits": [0.42326, 3.66555, -0.1687],
+          "resolution": "856x478"
+        },
+        {
+          "relativePath": "Celeb-real/id1_0007.mp4",
+          "meanScore": 0.6397,
+          "plattScore": 0.7481,
+          "logits": [-0.10158, -0.16429, 4.22541],
+          "resolution": "518x498"
+        },
+        {
+          "relativePath": "Celeb-real/id31_0004.mp4",
+          "meanScore": 0.5487,
+          "plattScore": 0.7069,
+          "logits": [1.03296, 1.69221, -2.67864],
+          "resolution": "850x472"
+        },
+        {
+          "relativePath": "YouTube-real/00270.mp4",
+          "meanScore": 0.548,
+          "plattScore": 0.7015,
+          "logits": [2.0187, -3.45782, 0.99873],
+          "resolution": "844x470"
+        },
+        {
+          "relativePath": "Celeb-real/id50_0003.mp4",
+          "meanScore": 0.494,
+          "plattScore": 0.7117,
+          "logits": [-1.23978, 2.37408, -0.65156],
+          "resolution": "856x478"
+        }
+      ],
+      "worstFalseNegatives": [
+        {
+          "relativePath": "Celeb-synthesis/id28_id21_0006.mp4",
+          "meanScore": 0,
+          "plattScore": 0.3033,
+          "logits": [-9.88844, -10.67465, -11.55093],
+          "resolution": "846x474"
+        },
+        {
+          "relativePath": "Celeb-synthesis/id28_id4_0006.mp4",
+          "meanScore": 0,
+          "plattScore": 0.3118,
+          "logits": [-9.73545, -11.03705, -10.59118],
+          "resolution": "846x474"
+        },
+        {
+          "relativePath": "Celeb-synthesis/id28_id6_0006.mp4",
+          "meanScore": 0,
+          "plattScore": 0.3074,
+          "logits": [-9.48207, -11.00296, -11.26544],
+          "resolution": "846x474"
+        },
+        {
+          "relativePath": "Celeb-synthesis/id30_id3_0002.mp4",
+          "meanScore": 0.0001,
+          "plattScore": 0.3371,
+          "logits": [-9.2707, -9.72309, -10.19949],
+          "resolution": "850x472"
+        },
+        {
+          "relativePath": "Celeb-synthesis/id13_id10_0008.mp4",
+          "meanScore": 0.0002,
+          "plattScore": 0.3781,
+          "logits": [-7.98986, -8.23912, -9.61467],
+          "resolution": "944x500"
+        }
+      ]
+    },
+    "sdfvd_all": {
+      "worstFalsePositives": [
+        {
+          "relativePath": "SDFVD/videos_real/v52.mp4",
+          "meanScore": 0.7689,
+          "plattScore": 0.7509,
+          "logits": [0.97184, 0.60578, 2.65592],
+          "resolution": "378x720"
+        },
+        {
+          "relativePath": "SDFVD/videos_real/v42.mp4",
+          "meanScore": 0.5689,
+          "plattScore": 0.7143,
+          "logits": [1.31, 1.3442, -1.93588],
+          "resolution": "1280x720"
+        },
+        {
+          "relativePath": "SDFVD/videos_real/v51.mp4",
+          "meanScore": 0.4979,
+          "plattScore": 0.7043,
+          "logits": [-2.18293, 1.91179, 0.08534],
+          "resolution": "1280x674"
+        },
+        {
+          "relativePath": "SDFVD/videos_real/v20.mp4",
+          "meanScore": 0.4828,
+          "plattScore": 0.7114,
+          "logits": [-0.28957, -3.20158, 3.94994],
+          "resolution": "1280x674"
+        },
+        {
+          "relativePath": "SDFVD/videos_real/v31.mp4",
+          "meanScore": 0.4497,
+          "plattScore": 0.6969,
+          "logits": [0.95481, -0.11276, -1.69416],
+          "resolution": "404x720"
+        }
+      ],
+      "worstFalseNegatives": [
+        {
+          "relativePath": "SDFVD/videos_fake/vs43.mp4",
+          "meanScore": 0.0001,
+          "plattScore": 0.314,
+          "logits": [-8.87491, -10.58723, -11.71162],
+          "resolution": "378x720"
+        },
+        {
+          "relativePath": "SDFVD/videos_fake/vs41.mp4",
+          "meanScore": 0.0002,
+          "plattScore": 0.3695,
+          "logits": [-7.9797, -9.55375, -9.00008],
+          "resolution": "1280x674"
+        },
+        {
+          "relativePath": "SDFVD/videos_fake/vs1.mp4",
+          "meanScore": 0.0002,
+          "plattScore": 0.3791,
+          "logits": [-8.62913, -8.61063, -8.52061],
+          "resolution": "1280x720"
+        },
+        {
+          "relativePath": "SDFVD/videos_fake/vs18.mp4",
+          "meanScore": 0.0012,
+          "plattScore": 0.4119,
+          "logits": [-7.9696, -5.73532, -9.47709],
+          "resolution": "1280x720"
+        },
+        {
+          "relativePath": "SDFVD/videos_fake/vs12.mp4",
+          "meanScore": 0.0024,
+          "plattScore": 0.4725,
+          "logits": [-6.91225, -6.06037, -5.58425],
+          "resolution": "1280x720"
+        }
+      ]
+    }
+  },
+  "scientificLimitations": [
+    "Celeb-DF v2 and SDFVD are video-only face-swap datasets (no audio tracks); AASIST audio spoof screening was not evaluable on these datasets.",
+    "CommunityForensics ViT-Small INT8 is inference-only; only post-hoc Platt scaling and a 4-feature logistic meta-scorer (non-identity logit statistics) were trained on the Celeb-DF v2 calibration split.",
+    "Benchmarks measure face-swap datasets, not real-world video conferencing streams with virtual backgrounds, lighting shifts, or live WebRTC packet loss.",
+    "Internal experimental evidence only; scores are screening indicators and do not prove authenticity, fraud, or manipulation."
+  ]
+}

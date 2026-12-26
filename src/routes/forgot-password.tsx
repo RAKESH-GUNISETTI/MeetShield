@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowLeft, LoaderCircle } from "lucide-react";
@@ -5,7 +6,7 @@ import { ArrowLeft, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { supabase } from "@/integrations/supabase/client";
+import { backendCapabilitiesQueryOptions } from "@/lib/backend-mode";
 import { PublicLanguageToggle } from "@/components/PublicLanguageToggle";
 import { usePublicLanguage } from "@/hooks/use-public-language";
 import { workspaceText, type WorkspaceCopyKey } from "@/lib/workspace-copy";
@@ -33,6 +34,8 @@ function ForgotPasswordPage() {
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const [language, setLanguage] = usePublicLanguage();
+  const { data: capabilities } = useQuery(backendCapabilitiesQueryOptions());
+  const emailConfigured = capabilities?.emailRecoveryConfigured === true;
   const text = (key: WorkspaceCopyKey) => workspaceText(language, key);
 
   useEffect(() => {
@@ -41,17 +44,43 @@ function ForgotPasswordPage() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setWorking(true);
-    setError("");
-    const { error: requestError } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-      redirectTo: `${window.location.origin}/reset-password`,
-    });
-    setWorking(false);
-    if (requestError) {
-      setError(text("The reset link could not be sent. Check the email address and try again."));
+    if (!emailConfigured) {
+      setError(
+        text(
+          "Password recovery emails are unavailable in independent PostgreSQL mode; sign in and change your password in Settings or contact your administrator.",
+        ),
+      );
       return;
     }
-    setSent(true);
+    setWorking(true);
+    setError("");
+    try {
+      const res = await fetch("/api/auth/request-password-reset", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          email: email.trim(),
+          redirectTo: `${window.location.origin}/reset-password`,
+        }),
+      });
+      if (!res.ok) {
+        const payload = (await res.json().catch(() => null)) as {
+          error?: string;
+          message?: string;
+        } | null;
+        setError(
+          payload?.error ||
+            payload?.message ||
+            text("The reset link could not be sent. Check the email address and try again."),
+        );
+        return;
+      }
+      setSent(true);
+    } catch {
+      setError(text("The reset link could not be sent. Check the email address and try again."));
+    } finally {
+      setWorking(false);
+    }
   }
 
   return (
@@ -61,11 +90,7 @@ function ForgotPasswordPage() {
       </div>
       <section className="w-full max-w-[440px] rounded-md border border-border bg-card p-6 shadow-2xl sm:p-8">
         <div className="mb-7 flex items-center gap-3">
-          <img
-            src="/meetshield-logo.png"
-            alt=""
-            className="size-10 shrink-0 rounded-md object-cover"
-          />
+          <img src="/meetshield-logo.png" alt="" className="size-10 shrink-0 object-contain" />
           <div>
             <p className="font-semibold">MeetShield</p>
             <p className="mt-1 font-mono text-[10px] uppercase text-muted-foreground">
@@ -85,6 +110,16 @@ function ForgotPasswordPage() {
             {error}
           </p>
         )}
+        {!emailConfigured && !error && (
+          <p
+            className="mt-4 rounded-md border border-chart-2/35 bg-chart-2/10 p-3 text-sm"
+            role="status"
+          >
+            {text(
+              "Password recovery emails are unavailable in independent PostgreSQL mode; sign in and change your password in Settings or contact your administrator.",
+            )}
+          </p>
+        )}
         {sent ? (
           <div
             className="mt-6 rounded-md border border-primary/35 bg-primary/10 p-4 text-sm"
@@ -101,11 +136,12 @@ function ForgotPasswordPage() {
                 type="email"
                 autoComplete="email"
                 required
+                disabled={!emailConfigured}
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
               />
             </div>
-            <Button className="h-11 w-full" type="submit" disabled={working}>
+            <Button className="h-11 w-full" type="submit" disabled={working || !emailConfigured}>
               {working && <LoaderCircle className="animate-spin" aria-hidden="true" />}
               {text("Send recovery link")}
             </Button>

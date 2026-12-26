@@ -1,11 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { createFileRoute, Link, useNavigate, useRouter } from "@tanstack/react-router";
+import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { ArrowLeft, LoaderCircle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { supabase } from "@/integrations/supabase/client";
 import { PublicLanguageToggle } from "@/components/PublicLanguageToggle";
 import { usePublicLanguage } from "@/hooks/use-public-language";
 import { workspaceText, type WorkspaceCopyKey } from "@/lib/workspace-copy";
@@ -25,7 +24,6 @@ export const Route = createFileRoute("/reset-password")({
 });
 
 function ResetPasswordPage() {
-  const navigate = useNavigate();
   const router = useRouter();
   const [recoveryReady, setRecoveryReady] = useState(false);
   const [password, setPassword] = useState("");
@@ -34,6 +32,7 @@ function ResetPasswordPage() {
   const [error, setError] = useState("");
   const [complete, setComplete] = useState(false);
   const [language, setLanguage] = usePublicLanguage();
+  const [resetToken, setResetToken] = useState<string | null>(null);
   const text = (key: WorkspaceCopyKey) => workspaceText(language, key);
 
   useEffect(() => {
@@ -41,22 +40,29 @@ function ResetPasswordPage() {
   }, [language]);
 
   useEffect(() => {
-    const recoveryLink =
-      new URLSearchParams(window.location.hash.slice(1)).get("type") === "recovery";
-    setRecoveryReady(recoveryLink);
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === "PASSWORD_RECOVERY" && session) setRecoveryReady(true);
-    });
-    return () => subscription.unsubscribe();
-  }, []);
+    const params = new URLSearchParams(window.location.search);
+    const token = params.get("token")?.trim() || null;
+    const errParam = params.get("error");
+    if (errParam) {
+      setResetToken(null);
+      setRecoveryReady(false);
+      setError(
+        workspaceText(
+          language,
+          "This recovery link is missing or expired. Request a new one to continue.",
+        ),
+      );
+      return;
+    }
+    setResetToken(token);
+    setRecoveryReady(Boolean(token));
+  }, [language]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
-    if (!recoveryReady) {
-      setError(text("Open this page from the recovery link sent to your email."));
+    if (!resetToken) {
+      setError(text("This recovery link is missing or expired. Request a new one to continue."));
       return;
     }
     if (password.length < 8 || password !== confirmation) {
@@ -68,16 +74,30 @@ function ResetPasswordPage() {
       return;
     }
     setWorking(true);
-    const { error: updateError } = await supabase.auth.updateUser({ password });
-    setWorking(false);
-    if (updateError) {
+    try {
+      const res = await fetch("/api/auth/reset-password", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          newPassword: password,
+          token: resetToken,
+        }),
+      });
+      if (!res.ok) {
+        setError(
+          text("The password could not be updated. Request a new recovery link and try again."),
+        );
+        return;
+      }
+      setComplete(true);
+      await router.invalidate();
+    } catch {
       setError(
         text("The password could not be updated. Request a new recovery link and try again."),
       );
-      return;
+    } finally {
+      setWorking(false);
     }
-    setComplete(true);
-    await router.invalidate();
   }
 
   return (
@@ -87,11 +107,7 @@ function ResetPasswordPage() {
       </div>
       <section className="w-full max-w-[440px] rounded-md border border-border bg-card p-6 shadow-2xl sm:p-8">
         <div className="mb-7 flex items-center gap-3">
-          <img
-            src="/meetshield-logo.png"
-            alt=""
-            className="size-10 shrink-0 rounded-md object-cover"
-          />
+          <img src="/meetshield-logo.png" alt="" className="size-10 shrink-0 object-contain" />
           <div>
             <p className="font-semibold">MeetShield</p>
             <p className="mt-1 font-mono text-[10px] uppercase text-muted-foreground">

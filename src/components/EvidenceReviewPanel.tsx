@@ -1193,70 +1193,199 @@ export const EvidenceReviewPanel = memo(function EvidenceReviewPanel({
 
               {rppgProcessing.processedSignal.length > 1 && rppgProcessing.spectrum.length > 0 ? (
                 <div className="grid gap-3 lg:grid-cols-2">
-                  <div className="overflow-x-auto rounded-lg border border-border/70 p-2">
-                    <p className="px-1 text-xs font-medium text-foreground">
-                      {text("Processed optical signal")}
-                    </p>
+                  <figure className="m-0 rounded-lg border border-border/70 p-3">
+                    <figcaption className="flex items-center justify-between gap-2 px-1 text-xs font-medium text-foreground">
+                      <span>{text("Processed optical signal")}</span>
+                      <span className="font-mono text-[10px] text-muted-foreground">
+                        norm. amp. vs s
+                      </span>
+                    </figcaption>
                     <svg
-                      viewBox="0 0 640 160"
+                      viewBox="0 0 640 176"
                       role="img"
                       aria-label={text("Processed rPPG optical signal trace")}
-                      className="h-40 min-w-[640px] w-full"
+                      className="mt-1 h-44 w-full"
+                      preserveAspectRatio="xMidYMid meet"
                     >
                       {(() => {
                         const values = rppgProcessing.processedSignal;
+                        const times = rppgProcessing.processedTimestampsSec;
                         const minimum = Math.min(...values);
                         const maximum = Math.max(...values);
                         const range = Math.max(1e-6, maximum - minimum);
+                        const startT = times[0] ?? 0;
+                        const endT = times.at(-1) ?? values.length - 1;
                         const points = values
                           .map((value, index) => {
-                            const x = (index / Math.max(1, values.length - 1)) * 640;
-                            const y = 150 - ((value - minimum) / range) * 130;
+                            const x = 44 + (index / Math.max(1, values.length - 1)) * 580;
+                            const y = 142 - ((value - minimum) / range) * 122;
                             return `${x.toFixed(1)},${y.toFixed(1)}`;
                           })
                           .join(" ");
                         return (
-                          <polyline
-                            fill="none"
-                            stroke="var(--chart-1)"
-                            strokeWidth="2"
-                            points={points}
-                          />
+                          <>
+                            <line
+                              x1="44"
+                              y1="20"
+                              x2="44"
+                              y2="142"
+                              stroke="var(--border)"
+                              strokeWidth="1"
+                            />
+                            <line
+                              x1="44"
+                              y1="142"
+                              x2="624"
+                              y2="142"
+                              stroke="var(--border)"
+                              strokeWidth="1"
+                            />
+                            <text
+                              x="40"
+                              y="24"
+                              textAnchor="end"
+                              fill="var(--muted-foreground)"
+                              fontSize="10"
+                              fontFamily="var(--font-mono)"
+                            >
+                              {maximum.toFixed(1)}
+                            </text>
+                            <text
+                              x="40"
+                              y="142"
+                              textAnchor="end"
+                              fill="var(--muted-foreground)"
+                              fontSize="10"
+                              fontFamily="var(--font-mono)"
+                            >
+                              {minimum.toFixed(1)}
+                            </text>
+                            <text
+                              x="44"
+                              y="162"
+                              textAnchor="start"
+                              fill="var(--muted-foreground)"
+                              fontSize="10"
+                              fontFamily="var(--font-mono)"
+                            >
+                              {startT.toFixed(1)}s
+                            </text>
+                            <text
+                              x="624"
+                              y="162"
+                              textAnchor="end"
+                              fill="var(--muted-foreground)"
+                              fontSize="10"
+                              fontFamily="var(--font-mono)"
+                            >
+                              {endT.toFixed(1)}s
+                            </text>
+                            <polyline
+                              fill="none"
+                              stroke="var(--chart-1)"
+                              strokeWidth="2"
+                              points={points}
+                            />
+                          </>
                         );
                       })()}
                     </svg>
-                  </div>
-                  <div className="overflow-x-auto rounded-lg border border-border/70 p-2">
-                    <p className="px-1 text-xs font-medium text-foreground">
-                      {text("Experimental spectrum")}
-                    </p>
+                  </figure>
+                  <figure className="m-0 rounded-lg border border-border/70 p-3">
+                    <figcaption className="flex items-center justify-between gap-2 px-1 text-xs font-medium text-foreground">
+                      <span>{text("Experimental spectrum")}</span>
+                      <span className="font-mono text-[10px] text-muted-foreground">
+                        rel. power vs Hz
+                      </span>
+                    </figcaption>
                     <svg
-                      viewBox="0 0 640 160"
+                      viewBox="0 0 640 176"
                       role="img"
                       aria-label={text("Experimental rPPG frequency-domain spectrum")}
-                      className="h-40 min-w-[640px] w-full"
+                      className="mt-1 h-44 w-full"
+                      preserveAspectRatio="xMidYMid meet"
                     >
                       {(() => {
                         const spectrum = rppgProcessing.spectrum;
                         const maximum = Math.max(1e-12, ...spectrum.map((bin) => bin.power));
+                        const startHz = spectrum[0]?.frequencyHz ?? 0;
+                        const endHz = spectrum.at(-1)?.frequencyHz ?? 0;
                         const points = spectrum
                           .map((bin, index) => {
-                            const x = (index / Math.max(1, spectrum.length - 1)) * 640;
-                            const y = 150 - (bin.power / maximum) * 130;
+                            const x = 44 + (index / Math.max(1, spectrum.length - 1)) * 580;
+                            const y = 142 - (bin.power / maximum) * 122;
                             return `${x.toFixed(1)},${y.toFixed(1)}`;
                           })
                           .join(" ");
                         return (
-                          <polyline
-                            fill="none"
-                            stroke="var(--chart-5)"
-                            strokeWidth="2"
-                            points={points}
-                          />
+                          <>
+                            <line
+                              x1="44"
+                              y1="20"
+                              x2="44"
+                              y2="142"
+                              stroke="var(--border)"
+                              strokeWidth="1"
+                            />
+                            <line
+                              x1="44"
+                              y1="142"
+                              x2="624"
+                              y2="142"
+                              stroke="var(--border)"
+                              strokeWidth="1"
+                            />
+                            <text
+                              x="40"
+                              y="24"
+                              textAnchor="end"
+                              fill="var(--muted-foreground)"
+                              fontSize="10"
+                              fontFamily="var(--font-mono)"
+                            >
+                              1.0
+                            </text>
+                            <text
+                              x="40"
+                              y="142"
+                              textAnchor="end"
+                              fill="var(--muted-foreground)"
+                              fontSize="10"
+                              fontFamily="var(--font-mono)"
+                            >
+                              0.0
+                            </text>
+                            <text
+                              x="44"
+                              y="162"
+                              textAnchor="start"
+                              fill="var(--muted-foreground)"
+                              fontSize="10"
+                              fontFamily="var(--font-mono)"
+                            >
+                              {startHz.toFixed(2)} Hz
+                            </text>
+                            <text
+                              x="624"
+                              y="162"
+                              textAnchor="end"
+                              fill="var(--muted-foreground)"
+                              fontSize="10"
+                              fontFamily="var(--font-mono)"
+                            >
+                              {endHz.toFixed(2)} Hz
+                            </text>
+                            <polyline
+                              fill="none"
+                              stroke="var(--chart-5)"
+                              strokeWidth="2"
+                              points={points}
+                            />
+                          </>
                         );
                       })()}
                     </svg>
-                  </div>
+                  </figure>
                 </div>
               ) : (
                 <div

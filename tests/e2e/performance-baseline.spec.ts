@@ -9,7 +9,7 @@ import {
   type TestInfo,
 } from "@playwright/test";
 
-import { installSimulatedSupabase, supabaseOrigin } from "./simulated-supabase";
+import { appOrigin as supabaseOrigin, installPostgresFixture } from "./pg-fixture";
 import {
   buildEventTimingMeasurement,
   eventTimingThresholdMs,
@@ -117,7 +117,7 @@ type SplashMeasurement = {
 type MeasurementContext = {
   context: BrowserContext;
   page: Page;
-  backend: Awaited<ReturnType<typeof installSimulatedSupabase>> | null;
+  backend: Awaited<ReturnType<typeof installPostgresFixture>> | null;
   anonymousRequests: string[];
 };
 
@@ -171,7 +171,7 @@ async function runRouteBaseline(
   const mutatingRequests: string[] = [];
   let retainedContext: BrowserContext | null = null;
   let retainedPage: Page | null = null;
-  let retainedBackend: Awaited<ReturnType<typeof installSimulatedSupabase>> | null = null;
+  let retainedBackend: Awaited<ReturnType<typeof installPostgresFixture>> | null = null;
   let retainedAnonymousRequests: string[] = [];
 
   try {
@@ -426,7 +426,7 @@ async function createMeasurementContext(
   });
   const page = await context.newPage();
   const backend = route.authenticated
-    ? await installSimulatedSupabase(page, configuration.language)
+    ? await installPostgresFixture(page, configuration.language)
     : null;
   const anonymousRequests: string[] = [];
 
@@ -447,31 +447,6 @@ async function createMeasurementContext(
       await requestRoute.abort();
     },
   );
-
-  if (!route.authenticated) {
-    await page.route(`${supabaseOrigin}/**`, async (requestRoute) => {
-      const request = requestRoute.request();
-      const url = new URL(request.url());
-      anonymousRequests.push(`${request.method()} ${url.pathname}`);
-      const headers = {
-        "access-control-allow-origin": "*",
-        "access-control-allow-methods": "GET, HEAD, OPTIONS",
-        "access-control-allow-headers": "apikey,authorization,content-type,x-client-info",
-        "content-type": "application/json",
-      };
-
-      if (request.method() === "OPTIONS") {
-        await requestRoute.fulfill({ status: 204, headers });
-        return;
-      }
-
-      await requestRoute.fulfill({
-        status: 401,
-        headers,
-        body: JSON.stringify({ message: "No authenticated browser fixture." }),
-      });
-    });
-  }
 
   await page.addInitScript(
     ({ theme, language }) => {
@@ -892,7 +867,7 @@ async function waitForSplashToHide(page: Page): Promise<SplashMeasurement> {
 }
 
 function assertReadOnlyFixture(
-  backend: Awaited<ReturnType<typeof installSimulatedSupabase>> | null,
+  backend: Awaited<ReturnType<typeof installPostgresFixture>> | null,
   anonymousRequests: string[],
 ): void {
   expect(

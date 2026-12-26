@@ -2,12 +2,14 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
 
 import { MeetShieldShell } from "@/components/MeetShieldShell";
 import { authUserQueryOptions } from "@/lib/auth-profile";
+import { backendCapabilitiesQueryOptions } from "@/lib/backend-mode";
 import { profileQueryOptions } from "@/lib/meetshield-data";
 
 export const Route = createFileRoute("/_authenticated")({
   ssr: false,
   beforeLoad: async ({ context }) => {
     try {
+      await context.queryClient.ensureQueryData(backendCapabilitiesQueryOptions());
       const currentUser = await context.queryClient.ensureQueryData(authUserQueryOptions());
       return { currentUser };
     } catch {

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useState } from "react";
-import type { User } from "@supabase/supabase-js";
+import type { MeetShieldAuthUser } from "@/lib/auth-profile";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { Link, Outlet, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
@@ -19,7 +19,6 @@ import { toast } from "sonner";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { supabase } from "@/integrations/supabase/client";
 import { profileQueryOptions } from "@/lib/meetshield-data";
 import { applyDocumentLocale, extractExtendedProfile } from "@/lib/preferences";
 import { getLocalizedRoleMeta, workspaceText, type WorkspaceCopyKey } from "@/lib/workspace-copy";
@@ -58,7 +57,7 @@ const navGroups: {
 
 const navItems = navGroups.flatMap((group) => group.items);
 
-export function MeetShieldShell({ user }: { user: User }) {
+export function MeetShieldShell({ user }: { user: MeetShieldAuthUser }) {
   const { data: profile } = useSuspenseQuery(profileQueryOptions(user.id));
   const ext = extractExtendedProfile(user);
   const language = ext.preferences.language;
@@ -98,10 +97,17 @@ export function MeetShieldShell({ user }: { user: User }) {
   async function handleSignOut() {
     setSigningOut(true);
     await queryClient.cancelQueries();
-    queryClient.clear();
-    const { error } = await supabase.auth.signOut();
+    queryClient.removeQueries({
+      predicate: (query) => query.queryKey[1] !== "backend-capabilities",
+    });
+    const res = await fetch("/api/auth/sign-out", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      credentials: "include",
+      body: "{}",
+    }).catch(() => null);
     setSigningOut(false);
-    if (error) {
+    if (!res?.ok && res?.status !== 401) {
       toast.error(text("Sign out could not be completed. Please try again."));
       return;
     }
@@ -138,11 +144,7 @@ export function MeetShieldShell({ user }: { user: User }) {
             className="flex items-center gap-3 rounded-lg transition-opacity hover:opacity-90"
             title={text("MeetShield home")}
           >
-            <img
-              src="/meetshield-logo.png"
-              alt=""
-              className="size-9 shrink-0 rounded-lg object-cover"
-            />
+            <img src="/meetshield-logo.png" alt="" className="size-9 shrink-0 object-contain" />
             {!collapsed && (
               <div>
                 <p className="font-semibold leading-tight tracking-wide">MeetShield</p>
@@ -202,7 +204,7 @@ export function MeetShieldShell({ user }: { user: User }) {
                       key={item.to}
                       to={item.to}
                       title={text(item.label)}
-                      className={`group relative flex h-11 items-center rounded-xl text-[0.95rem] transition-colors duration-200 ${
+                      className={`group relative flex h-10 items-center rounded-lg text-sm transition-colors duration-200 ${
                         collapsed ? "justify-center px-0" : "gap-3 px-3"
                       } ${
                         active
@@ -242,7 +244,7 @@ export function MeetShieldShell({ user }: { user: User }) {
               </Avatar>
               {!collapsed && (
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-[0.95rem] font-medium">{profile.display_name}</p>
+                  <p className="truncate text-sm font-medium">{profile.display_name}</p>
                   <p className="mt-0.5 truncate font-mono text-[11px] uppercase text-primary">
                     {roleMeta.label}
                   </p>
@@ -301,10 +303,10 @@ export function MeetShieldShell({ user }: { user: User }) {
                 className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg md:hidden"
                 aria-label={text("MeetShield home")}
               >
-                <img src="/meetshield-logo.png" alt="" className="size-full object-cover" />
+                <img src="/meetshield-logo.png" alt="" className="size-full object-contain" />
               </Link>
               <div className="min-w-0">
-                <p className="truncate text-base font-semibold">MeetShield</p>
+                <p className="truncate text-sm font-semibold">MeetShield</p>
                 <p className="truncate font-mono text-[11px] uppercase text-muted-foreground">
                   {text("Private investigations")} · {ext.preferences.timezone}
                 </p>
@@ -318,7 +320,7 @@ export function MeetShieldShell({ user }: { user: User }) {
               <ThemeToggle language={language} />
               <Link
                 to="/profile"
-                className="hidden max-w-48 truncate text-base text-muted-foreground transition-colors hover:text-foreground lg:block"
+                className="hidden max-w-48 truncate text-sm text-muted-foreground transition-colors hover:text-foreground lg:block"
               >
                 {profile.display_name}
               </Link>

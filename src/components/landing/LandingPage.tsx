@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { User } from "@supabase/supabase-js";
+import type { MeetShieldAuthUser } from "@/lib/auth-profile";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowRight,
@@ -26,7 +26,6 @@ import { HeroConsolePreview } from "@/components/landing/HeroConsolePreview";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { supabase } from "@/integrations/supabase/client";
 import { authUserQueryOptions } from "@/lib/auth-profile";
 import { usePublicLanguage } from "@/hooks/use-public-language";
 import { extractExtendedProfile, type SupportedLanguage } from "@/lib/preferences";
@@ -91,7 +90,7 @@ const FEATURES = [
     icon: Lock,
     title: "Session-scoped access",
     description:
-      "The vault opens only after Supabase authentication. Google and email sign-in return you here, then into your own case workspace.",
+      "The vault opens only after authenticated PostgreSQL session verification. Google and email sign-in return you here, then into your own case workspace.",
   },
 ];
 
@@ -156,7 +155,7 @@ const USE_CASES = [
 const TRUST_GUARANTEES = [
   "Media sampling runs in the browser; raw meeting video is not uploaded for analysis",
   "Repository policies scope case records and Storage paths by owner; deployed Cloud policies are unverified",
-  "Roles come from trusted Supabase app_metadata; role-protected workflow writes are disabled pending Cloud policies",
+  "Roles are enforced authoritatively from PostgreSQL user rows with owner-scoped Row Level Security",
   "File signature and SHA-256 checks are structural checks, not malware scanning",
   "Case create/update events have a Postgres trigger; Storage workflow records are mutable snapshots",
   "No scheduled server-side retention deletion is configured in this build",
@@ -171,7 +170,7 @@ const TRUST_METRICS = [
 
 type Viewer = { name: string; email: string; avatar: string };
 
-function viewerFromUser(user: User | null): Viewer | null {
+function viewerFromUser(user: MeetShieldAuthUser | null): Viewer | null {
   if (!user) return null;
   const meta = user.user_metadata ?? {};
   const displayNameRaw = meta["display_name"];
@@ -383,21 +382,8 @@ export function LandingPage() {
   }
 
   useEffect(() => {
-    if (authUser.data) setViewer(viewerFromUser(authUser.data));
+    setViewer(viewerFromUser(authUser.data ?? null));
   }, [authUser.data]);
-
-  useEffect(() => {
-    let active = true;
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (active) setViewer(viewerFromUser(session?.user ?? null));
-    });
-    return () => {
-      active = false;
-      subscription.unsubscribe();
-    };
-  }, []);
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -405,11 +391,7 @@ export function LandingPage() {
         <ScrollProgressBar />
         <div className="mx-auto flex h-[72px] max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           <Link to="/" className="flex items-center gap-2.5">
-            <img
-              src="/meetshield-logo.png"
-              alt=""
-              className="size-10 rounded-lg object-cover shadow-sm"
-            />
+            <img src="/meetshield-logo.png" alt="" className="size-10 shrink-0 object-contain" />
             <div>
               <span className="text-base font-semibold tracking-tight text-foreground">
                 MeetShield
@@ -621,7 +603,7 @@ export function LandingPage() {
           </div>
         </section>
 
-        <section id="security" className="border-b border-border bg-sidebar">
+        <section id="security" className="landing-below-hero border-b border-border bg-sidebar">
           <Reveal className="mx-auto max-w-7xl px-4 py-20 sm:px-6 lg:px-8">
             <div className="max-w-2xl">
               <p className="font-mono text-xs uppercase tracking-widest text-primary">
@@ -663,7 +645,10 @@ export function LandingPage() {
           </Reveal>
         </section>
 
-        <section id="services" className="mx-auto max-w-7xl px-4 py-20 sm:px-6 lg:px-8">
+        <section
+          id="services"
+          className="landing-below-hero mx-auto max-w-7xl px-4 py-20 sm:px-6 lg:px-8"
+        >
           <Reveal>
             <div className="max-w-2xl">
               <p className="font-mono text-xs uppercase tracking-widest text-primary">
@@ -696,7 +681,7 @@ export function LandingPage() {
           </div>
         </section>
 
-        <section id="features" className="border-y border-border bg-muted/30">
+        <section id="features" className="landing-below-hero border-y border-border bg-muted/30">
           <div className="mx-auto max-w-7xl px-4 py-20 sm:px-6 lg:px-8">
             <Reveal>
               <div className="max-w-2xl">
@@ -736,7 +721,7 @@ export function LandingPage() {
           </div>
         </section>
 
-        <section id="how-it-works">
+        <section id="how-it-works" className="landing-below-hero">
           <Reveal className="mx-auto max-w-7xl px-4 py-20 sm:px-6 lg:px-8">
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
               <div className="max-w-2xl">
@@ -773,7 +758,7 @@ export function LandingPage() {
           </Reveal>
         </section>
 
-        <section id="use-cases" className="border-y border-border bg-muted/25">
+        <section id="use-cases" className="landing-below-hero border-y border-border bg-muted/25">
           <Reveal className="mx-auto max-w-7xl px-4 py-20 sm:px-6 lg:px-8">
             <div className="max-w-2xl">
               <p className="font-mono text-xs uppercase tracking-widest text-primary">
@@ -812,7 +797,7 @@ export function LandingPage() {
           </Reveal>
         </section>
 
-        <section>
+        <section className="landing-below-hero">
           <Reveal className="mx-auto max-w-7xl px-4 py-20 sm:px-6 lg:px-8">
             <div className="relative overflow-hidden rounded-3xl border border-primary/30 bg-card px-6 py-14 text-center shadow-xl sm:px-12 sm:py-16">
               <p className="font-mono text-xs uppercase tracking-widest text-primary">
@@ -845,12 +830,10 @@ export function LandingPage() {
         </section>
       </main>
 
-      <footer className="border-t border-border bg-background">
+      <footer className="landing-below-hero border-t border-border bg-background">
         <div className="mx-auto flex max-w-7xl flex-col justify-between gap-6 px-4 py-10 sm:flex-row sm:items-center sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
-            <div className="flex size-8 items-center justify-center rounded-md bg-primary text-primary-foreground">
-              <ShieldCheck className="size-4" aria-hidden="true" />
-            </div>
+            <img src="/meetshield-logo.png" alt="" className="size-9 shrink-0 object-contain" />
             <div>
               <p className="text-base font-semibold">{text("MeetShield Evidence Vault")}</p>
               <p className="font-mono text-[11px] uppercase text-muted-foreground">

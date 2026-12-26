@@ -328,8 +328,21 @@ const COPY = {
     ),
   "Email address": translation("Email address", "Dirección de correo electrónico"),
   "Request email change": translation("Request email change", "Solicitar cambio de correo"),
+  "Self-service email change is unavailable in independent PostgreSQL mode.": translation(
+    "Self-service email change is unavailable in independent PostgreSQL mode.",
+    "El cambio automático de correo no está disponible en el modo PostgreSQL independiente.",
+  ),
   "Change password": translation("Change password", "Cambiar contraseña"),
+  "Current password": translation("Current password", "Contraseña actual"),
+  "Enter your current password": translation(
+    "Enter your current password",
+    "Introduce tu contraseña actual",
+  ),
   "New password": translation("New password", "Nueva contraseña"),
+  "Download retained artifact": translation(
+    "Download retained artifact",
+    "Descargar archivo retenido",
+  ),
   "Minimum 8 characters": translation("Minimum 8 characters", "Mínimo 8 caracteres"),
   "Confirm password": translation("Confirm password", "Confirmar contraseña"),
   "Re-enter password": translation("Re-enter password", "Vuelve a escribir la contraseña"),
@@ -1144,10 +1157,10 @@ const COPY = {
       "Repository policies scope case records and Storage paths by owner; deployed Cloud policies are unverified",
       "Las políticas del repositorio limitan expedientes y rutas de Storage por propietario; las políticas Cloud desplegadas no están verificadas",
     ),
-  "Roles come from trusted Supabase app_metadata; role-protected workflow writes are disabled pending Cloud policies":
+  "Roles are enforced authoritatively from PostgreSQL user rows with owner-scoped Row Level Security":
     translation(
-      "Roles come from trusted Supabase app_metadata; role-protected workflow writes are disabled pending Cloud policies",
-      "Los roles proceden de app_metadata de confianza de Supabase; las escrituras protegidas están desactivadas hasta contar con políticas Cloud",
+      "Roles are enforced authoritatively from PostgreSQL user rows with owner-scoped Row Level Security",
+      "Los roles se aplican de forma autoritativa desde PostgreSQL con aislamiento por propietario (RLS)",
     ),
   "File signature and SHA-256 checks are structural checks, not malware scanning": translation(
     "File signature and SHA-256 checks are structural checks, not malware scanning",
@@ -1225,10 +1238,10 @@ const COPY = {
       "Genera resúmenes del expediente en el cliente con comprobaciones SHA-256 y mediciones explícitamente no validadas. Las instantáneas heredadas se etiquetan como no verificadas.",
     ),
   "Session-scoped access": translation("Session-scoped access", "Acceso limitado a la sesión"),
-  "The vault opens only after Supabase authentication. Google and email sign-in return you here, then into your own case workspace.":
+  "The vault opens only after authenticated PostgreSQL session verification. Google and email sign-in return you here, then into your own case workspace.":
     translation(
-      "The vault opens only after Supabase authentication. Google and email sign-in return you here, then into your own case workspace.",
-      "El archivo solo se abre tras autenticarse con Supabase. El acceso por Google o correo vuelve aquí y después al espacio personal.",
+      "The vault opens only after authenticated PostgreSQL session verification. Google and email sign-in return you here, then into your own case workspace.",
+      "El archivo solo se abre tras verificar la sesión autenticada en PostgreSQL. El acceso por Google o correo vuelve aquí y después al espacio personal.",
     ),
   "Create Case & Ingest Locally": translation(
     "Create Case & Ingest Locally",
@@ -1582,6 +1595,11 @@ const COPY = {
   ),
   "Send recovery link": translation("Send recovery link", "Enviar enlace de recuperación"),
   "Back to sign in": translation("Back to sign in", "Volver al inicio de sesión"),
+  "Password recovery emails are unavailable in independent PostgreSQL mode; sign in and change your password in Settings or contact your administrator.":
+    translation(
+      "Password recovery emails are unavailable in independent PostgreSQL mode; sign in and change your password in Settings or contact your administrator.",
+      "Los correos de recuperación no están disponibles en el modo PostgreSQL independiente; inicia sesión y cambia la contraseña en Configuración o contacta con el administrador.",
+    ),
   "Choose a new password": translation("Choose a new password", "Elegir una contraseña nueva"),
   "Open this page from the recovery link sent to your email.": translation(
     "Open this page from the recovery link sent to your email.",

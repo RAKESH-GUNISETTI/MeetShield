@@ -1,79 +1,66 @@
-# MeetShield Research Workspace
+# MeetShield Research, Datasets & Scientific Evaluation
 
-This is an isolated, local-only foundation for future scientific evaluation. It does not change the React/TanStack application, its `meetshield-evidence-v1` contract, authentication, browser-local media handling, or Phase 1 `INCONCLUSIVE` report behavior. No benchmark media has been downloaded, no model has been trained, and no scientific validity or detector accuracy is claimed.
+This directory holds reproducible dataset validation, offline evaluation, and calibration scripts. Large raw datasets and derived manifests are excluded from Git (`.gitignore`: `datasets/`, `research/data/derived/`).
 
-## Local setup
+## Supplied Local Datasets (`./datasets/`, untouched original media)
 
-The research package has its own pinned direct dependencies and does not add Python packages to the application:
+1. **Celeb-DF v2** (`datasets/Celeb-real/`, `datasets/Celeb-synthesis/`, `datasets/YouTube-real/`, `datasets/List_of_testing_videos.txt`)
+   - 590 `Celeb-real`, 300 `YouTube-real`, 5,639 `Celeb-synthesis` MP4 videos (6,529 total, **video-only `mpeg4`, no audio track**).
+   - Official held-out test list (`List_of_testing_videos.txt`): 518 videos (`178` REAL, `340` FAKE).
+   - **Important leakage note:** The official Celeb-DF v2 test list shares actor IDs with the non-test pool across the ~59 celebrity identities. MeetShield tracks exact actor-ID overlap alongside strict **0 video-path / 0 SHA-256 overlap** and pairs it with SDFVD as an external zero-shot actor-disjoint test set.
+2. **SDFVD** (`datasets/SDFVD/videos_real/`, `datasets/SDFVD/videos_fake/`)
+   - 53 REAL + 53 FAKE = 106 MP4 videos (**video-only `mpeg4`, no audio track**).
+   - Used strictly as an **external, unseen, actor-disjoint zero-shot test dataset** (0 SHA-256 overlap with Celeb-DF v2).
 
-```powershell
-cd research
-py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -e .
-```
+## FaceForensics++ Download Script Review
 
-Python 3.12 or later is required. `jsonschema` validates the versioned contracts; `PyYAML` safely parses the YAML experiment templates and rejects duplicate mapping keys before hashing. No ML framework is installed or required for this milestone. These dependency pins are for the isolated research workspace only.
+The user-provided `ondyari/FaceForensics` download script requires:
 
-Run the focused software tests from the repository root after activating the environment:
+- Manual acceptance of the FaceForensics++ Terms of Use (interactive prompt, EU/EU2/CA academic release).
+- Python package `tqdm` (not installed in the base Python 3.12 environment).
+- Corrections for Python 3 mixed tab/space indentation, plaintext `http://` URLs without SHA-256 verification, double slashes, and `reporthook` divide-by-zero edge cases.
+- **Status:** Reviewed and **not executed** until Terms of Use approval and explicit download authorization are confirmed.
 
-```powershell
-python -m unittest discover -s research\tests -v
-```
+## Is the Deployed ONNX Model Trainable?
 
-Run the deterministic synthetic software smoke test:
+**No.** `public/models/community-forensics-vit-int8.onnx` (`22.0 MB`, MIT) is an INT8 dynamic-quantized **inference-only** ONNX export. Fine-tuning its ViT-Small backbone requires the original **float32 PyTorch checkpoint** from upstream `JeongsooP/Community-Forensics`.
 
-```powershell
-python -m meetshield_research synthetic-smoke --registry "$env:USERPROFILE\.meetshield\research\runs"
-```
+Without the float32 backbone checkpoint, post-hoc **Platt scaling (1D logistic calibration)** and a **4-feature regularized logistic meta-scorer** (`meanLogit`, `minLogit`, `maxLogit`, `stdLogit` — zero identity features) are trained strictly on the Celeb-DF v2 calibration split and evaluated on untouched held-out test splits.
 
-The smoke test uses synthetic metadata and fixed in-code score values to exercise schema validation, split checks, metric calculations, hashes, and local metadata persistence. Its metrics are not a benchmark and must not be reported as model performance.
-
-Validate a sample-manifest JSON array or a split-manifest JSON document:
+## Reproducible Commands
 
 ```powershell
-python -m meetshield_research validate-manifest research\manifests\examples\synthetic_manifest.json
-python -m meetshield_research validate-splits research\manifests\split_manifests\synthetic-split.json
+# 1. Build full SHA-256 manifests & leakage checks (writes research/data/derived/, gitignored)
+node research/src/build_supplied_manifests.mjs
+
+# 2. Validate any custom JSONL manifest for leakage & duplicate hashes
+node research/src/prepare_dataset_manifest.mjs `
+  --manifest research/data/derived/sdfvd_manifest.jsonl `
+  --media-root datasets
+
+# 3. Run multi-frame aggregation, Platt/meta4 calibration, threshold tuning & compression robustness
+node research/src/eval_celebdf_sdfvd.mjs
 ```
 
-The split validator requires subject, source-video, original-media, and exact-file-hash identifiers by default. A missing or unavailable required identifier results in `INCOMPLETE`, not a safe result. Do not waive a grouping check to make a split pass; document a dataset-specific reason and protocol before selecting a policy.
+Generated summary artifacts:
 
-## Storage and privacy
+- `research/results/celebdf-sdfvd-eval-2026-12-24.json`
+- `research/results/vit-calibration-profile-eval-2026-12-24.json`
 
-- The default experiment registry is `%USERPROFILE%\.meetshield\research\runs` (or `~/.meetshield/research/runs`); `MEETSHIELD_RESEARCH_HOME` can select another local directory. UNC/network-share paths are rejected.
-- The registry writes only bounded JSON run metadata. It refuses raw-media fields, known secret-shaped values, and raw audio/video file references. It never uploads or fetches research content.
-- Put acquired media in a separate access-controlled local directory outside Git and outside the app. Do not place media in `research/`, application storage, experiment logs, or test fixtures.
-- `research/data/raw/`, `research/data/processed/`, `research/results/` outputs, local virtual environments, and generated research reports are Git-ignored. Never commit dataset media, credentials, or person-identifying records.
-- Manifest subject values must be pseudonymous dataset grouping IDs, not names, email addresses, or identity-recognition outputs.
-- Metadata hashes establish file/content integrity only. They do not prove dataset rights, scientific validity, or chain of custody.
+## Measured Results Summary (2026-12-24, `seed=20261224`, 1,428 frames scored, `763.7 ms/frame` CPU WASM)
 
-## Workspace map
+| Split / Condition                | Metric Set                             | ROC-AUC (95% CI)       | Acc    | Recall | FNR    | FPR    | Brier  | ECE-10 |
+| -------------------------------- | -------------------------------------- | ---------------------- | ------ | ------ | ------ | ------ | ------ | ------ |
+| `celeb_test` (`n=160`)           | Raw `mean_3frames` @ `0.50`            | 0.4795 (0.3941–0.5716) | 0.4938 | 0.0375 | 0.9625 | 0.0500 | 0.4548 | 0.4498 |
+| `celeb_test` (`n=160`)           | Platt (fit on `celeb_calib`) @ `0.485` | 0.4908                 | 0.5125 | 0.6000 | 0.4000 | 0.5750 | 0.2665 | 0.0944 |
+| `sdfvd_all` (`n=106`, zero-shot) | Raw `mean_3frames` @ `0.50`            | 0.7497 (0.6498–0.8371) | 0.6226 | 0.2830 | 0.7170 | 0.0377 | 0.2894 | 0.2792 |
+| `sdfvd_all` (`n=106`, zero-shot) | Raw @ Youden `0.11`                    | 0.7497                 | 0.6981 | 0.6604 | 0.3396 | 0.2642 | 0.2894 | 0.2792 |
+| `sdfvd_all` (`n=106`, zero-shot) | Platt (fit on `celeb_calib`) @ `0.485` | 0.7287                 | 0.6038 | 0.8679 | 0.1321 | 0.6604 | 0.2204 | 0.1009 |
 
-- `RESEARCH_PROTOCOL.md` — preconditions and modality protocols.
-- `DATASET_REGISTER.md` and `manifests/dataset_registry.json` — candidate access/rights register.
-- `MODEL_REGISTER.md` — reference methods and license/checkpoint gates.
-- `EXPERIMENT_LOG.md` — current state and local run-log location.
-- `VALIDATION_ROADMAP.md` — gated research sequence and blockers.
-- `schemas/` — sample manifest, experiment-run, and modality-result JSON Schemas.
-- `src/meetshield_research/` — validators, split integrity, metadata-only tracking, metric utilities, and smoke test.
-- `configs/` — modality experiment templates; these are planning inputs, not approved final protocols.
-- `manifests/` — synthetic software-only examples and split fixture.
-- `tests/` — offline `unittest` regression tests.
-- `results/` and `reports/` — ignored local outputs; no output is included in this change.
+- **Integration decision:** Experimental calibration profile is **not** auto-activated in production because full-frame `community-forensics-vit-int8.onnx` ranks near chance on Celeb-DF v2 (`ROC-AUC = 0.4795`). Improving real-world face-swap accuracy requires face-ROI cropping plus fine-tuning from the upstream float32 PyTorch checkpoint.
 
-## Current resource assessment
+## Scientific & Privacy Boundaries
 
-The inspected Windows 11 machine has an Intel Core i5-13420H (8 physical / 12 logical cores), about 15.6 GiB installed RAM (about 5.2 GiB free at inspection), an NVIDIA GeForce RTX 3050 Laptop GPU with 4 GiB VRAM (about 3.8 GiB free), and about 305 GiB free on `C:`. Python 3.12.10 and 3.14.7 are installed. The inspected Python 3.14 global environment had NumPy 2.5.2, SciPy 1.18.0, PyYAML 6.0.3, and jsonschema 4.26.0, but no PyTorch, TensorFlow, scikit-learn, or pytest. The isolated package does not depend on the global environment or those ML packages.
-
-This hardware is adequate for governance, CPU software tests, and carefully bounded small experiments. Four GiB VRAM and roughly five GiB free system RAM are not sufficient justification for large video-model training or full-resolution research datasets. The full MMPD (reported 370 GB) and iBVP (reported about 400 GB) exceed the available free disk. DeeperForensics-1.0 reports about 284 GB and recommends at least 300 GB; acquiring it would leave insufficient practical headroom for extraction, temporary files, or other work. Do not download these full datasets.
-
-## First-data recommendation
-
-No real-media candidate is currently cleared for acquisition: the project has not established institutional eligibility, signed any dataset agreement, or verified local storage policy. The ASVspoof 2021 DF record is openly listed on Zenodo, but the organizer page says Open Data Commons Attribution while the Zenodo record currently reports an `odc-odbl` license identifier; resolve that discrepancy before downloading or using the audio. The only approved immediate run is the synthetic software smoke test, which is not scientific evaluation.
-
-After rights and institutional approval, begin with a small, single-modality subset whose verified license, provenance, participant/group identifiers, official split protocol, and local size fit available resources. MMPD's 48 GB mini set is a possible rPPG candidate only if its academic-only agreement is accepted by an eligible faculty applicant; the repository states commercial use is banned. Do not combine modalities until each stream independently passes its ground-truth, split, and reliability gates. Acquisition is a separate, human-approved step; this workspace contains no downloader.
-
-## Scientific boundary
-
-The application remains browser-local for raw media and must not upload raw audio/video, face observations, or derived biometric signals. Research protocol completion, synthetic unit tests, model scores, low-quality measurements, failed rPPG, and AV offsets are not authenticity evidence. No identity recognition, speaker recognition, authenticity verdict, or claim of universal deepfake detection is introduced. Every study must preserve uncertainty, missingness, abstention, provenance, and human review.
+- Celeb-DF v2 and SDFVD contain **no audio tracks**, so `public/models/aasist.onnx` audio spoof screening is **not evaluable** on these datasets.
+- No identity recognition, face embeddings, person matching, speaker recognition, or voiceprints are used.
+- All outputs are experimental screening indicators, **not** proof of authenticity, fraud, or manipulation. Human review remains authoritative.

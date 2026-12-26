@@ -1,14 +1,15 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, LoaderCircle } from "lucide-react";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { supabase } from "@/integrations/supabase/client";
-import { AUTH_USER_QUERY_KEY, ensureAuthProfile } from "@/lib/auth-profile";
+import { AUTH_USER_QUERY_KEY } from "@/lib/auth-profile";
 import { authErrorMessage } from "@/lib/auth-errors";
+import { backendCapabilitiesQueryOptions } from "@/lib/backend-mode";
+import { pgGetSessionAndProfileServerFn } from "@/lib/postgres-workflows";
 import { usePublicLanguage } from "@/hooks/use-public-language";
 import { PublicLanguageToggle } from "@/components/PublicLanguageToggle";
 import { workspaceText, type WorkspaceCopyKey } from "@/lib/workspace-copy";
@@ -63,8 +64,27 @@ function AuthPage() {
   const [message, setMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
   const [language, setLanguage] = usePublicLanguage();
+  const { data: capabilities, isPending: capabilitiesPending } = useQuery(
+    backendCapabilitiesQueryOptions(),
+  );
+  const googleOAuthConfigured = Boolean(capabilities?.googleOAuthConfigured);
   const text = (key: WorkspaceCopyKey, values?: Record<string, string | number>) =>
     workspaceText(language, key, values);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const oauthErr = params.get("oauth_error") || params.get("error");
+    if (oauthErr) {
+      setErrorMessage(
+        text(
+          /access_denied|cancel|denied/i.test(oauthErr)
+            ? "Google sign-in was cancelled or permission was denied."
+            : "Google sign-in could not be completed.",
+        ),
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (search.mode) setMode(search.mode);
@@ -74,12 +94,12 @@ function AuthPage() {
     let active = true;
     void (async () => {
       try {
-        const { data, error } = await supabase.auth.getUser();
-        if (!active || error || !data.user) return;
-        queryClient.setQueryData(AUTH_USER_QUERY_KEY, data.user);
+        const res = await pgGetSessionAndProfileServerFn();
+        if (!active) return;
+        queryClient.setQueryData(AUTH_USER_QUERY_KEY, res.user);
         void navigate({ to: "/", replace: true });
       } catch {
-        // Fall back to the sign-in form if session verification fails.
+        // Stay on the sign-in form if no active session exists.
       }
     })();
     return () => {
@@ -106,56 +126,55 @@ function AuthPage() {
           setErrorMessage(text("Choose a password with at least 8 characters."));
           return;
         }
-        const displayName = `${firstName.trim()} ${lastName.trim()}`.trim();
-        const { data, error } = await supabase.auth.signUp({
-          email: email.trim(),
-          password,
-          options: {
-            emailRedirectTo: `${window.location.origin}/auth/callback`,
-            data: { display_name: displayName },
-          },
+        const displayName = `${firstName.trim()} ${lastName.trim()}`.trim() || "Investigator";
+        const res = await fetch("/api/auth/sign-up/email", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ email: email.trim(), password, name: displayName }),
         });
-        if (error) {
+        if (!res.ok) {
+          const errJson = (await res.json().catch(() => ({}))) as {
+            message?: string;
+            error?: string;
+            code?: string;
+          };
           setErrorMessage(
-            authErrorMessage(
-              error,
-              text("We couldn't create your account. Check your details and try again."),
-              language,
-            ),
+            res.status === 503 || errJson.code === "DATABASE_UNAVAILABLE"
+              ? errJson.error ||
+                  errJson.message ||
+                  "Authentication database is currently unavailable. Start PostgreSQL and try again."
+              : errJson.message ||
+                  errJson.error ||
+                  text("We couldn't create your account. Check your details and try again."),
           );
           return;
         }
-        if (!data.session?.user) {
-          setConfirmationSent(true);
-          setMessage(
-            text("A confirmation link was sent to {email}. Open it before signing in.", {
-              email: email.trim(),
-            }),
-          );
-          return;
-        }
-        queryClient.setQueryData(AUTH_USER_QUERY_KEY, data.session.user);
-        void ensureAuthProfile(data.session.user).catch(() => undefined);
       } else {
-        const { data, error } = await supabase.auth.signInWithPassword({
-          email: email.trim(),
-          password,
+        const res = await fetch("/api/auth/sign-in/email", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ email: email.trim(), password }),
         });
-        if (error) {
+        if (!res.ok) {
+          const errJson = (await res.json().catch(() => ({}))) as {
+            message?: string;
+            error?: string;
+            code?: string;
+          };
           setErrorMessage(
-            authErrorMessage(
-              error,
-              text("That email and password combination could not be verified."),
-              language,
-            ),
+            res.status === 503 || errJson.code === "DATABASE_UNAVAILABLE"
+              ? errJson.error ||
+                  errJson.message ||
+                  "Authentication database is currently unavailable. Start PostgreSQL and try again."
+              : text("That email and password combination could not be verified."),
           );
           return;
-        }
-        if (data.user) {
-          queryClient.setQueryData(AUTH_USER_QUERY_KEY, data.user);
-          void ensureAuthProfile(data.user).catch(() => undefined);
         }
       }
+      const sessionRes = await pgGetSessionAndProfileServerFn();
+      queryClient.setQueryData(AUTH_USER_QUERY_KEY, sessionRes.user);
       void navigate({ to: "/", replace: true });
     } catch (error) {
       setErrorMessage(
@@ -174,26 +193,48 @@ function AuthPage() {
     setWorking(true);
     setErrorMessage("");
     try {
-      const { data, error } = await supabase.auth.signInWithOAuth({
-        provider: "google",
-        options: {
-          redirectTo: `${window.location.origin}/auth/callback`,
-          queryParams: { prompt: "select_account" },
-        },
-      });
-      if (error) {
+      const caps = await queryClient.ensureQueryData(backendCapabilitiesQueryOptions());
+      if (!caps.googleOAuthConfigured) {
         setErrorMessage(
-          authErrorMessage(
-            error,
-            text("Google sign-in could not be started. Try again or use email."),
-            language,
-          ),
+          language === "es"
+            ? "El inicio de sesión con Google no está configurado en este servidor. Configure GOOGLE_CLIENT_ID y GOOGLE_CLIENT_SECRET o use correo y contraseña."
+            : "Google sign-in is not configured on this server. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET on the server or continue with email and password.",
         );
         return;
       }
-      if (!data.url) {
-        setErrorMessage(text("Google sign-in did not provide an authorization page."));
+      const res = await fetch("/api/auth/sign-in/social", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          provider: "google",
+          callbackURL: "/",
+          errorCallbackURL: "/auth?oauth_error=google",
+        }),
+      });
+      if (!res.ok) {
+        const errJson = (await res.json().catch(() => ({}))) as {
+          message?: string;
+          error?: string;
+          code?: string;
+        };
+        setErrorMessage(
+          res.status === 503 || errJson.code === "DATABASE_UNAVAILABLE"
+            ? errJson.error ||
+                errJson.message ||
+                "Authentication database is currently unavailable. Start PostgreSQL and try again."
+            : errJson.message ||
+                errJson.error ||
+                text("Google sign-in could not be started. Try again or use email."),
+        );
+        return;
       }
+      const payload = (await res.json().catch(() => ({}))) as { url?: string };
+      if (!payload.url) {
+        setErrorMessage(text("Google sign-in did not provide an authorization page."));
+        return;
+      }
+      window.location.assign(payload.url);
     } catch (error) {
       setErrorMessage(
         authErrorMessage(error, text("Google sign-in could not be completed."), language),
@@ -223,11 +264,7 @@ function AuthPage() {
           aria-hidden="true"
         />
         <div className="relative flex items-center gap-3">
-          <img
-            src="/meetshield-logo.png"
-            alt=""
-            className="size-10 shrink-0 rounded-xl object-cover shadow-lg"
-          />
+          <img src="/meetshield-logo.png" alt="" className="size-10 shrink-0 object-contain" />
           <p className="text-lg font-semibold tracking-tight">MeetShield</p>
         </div>
         <div className="relative mt-6 max-w-md lg:mt-0 lg:py-10">
@@ -301,22 +338,31 @@ function AuthPage() {
             </div>
           )}
 
-          <Button
-            type="button"
-            variant="outline"
-            className="auth-google-btn h-12 w-full text-base"
-            disabled={working}
-            onClick={() => void handleGoogleSignIn()}
-          >
-            <GoogleGlyph />
-            {text("Continue with Google")}
-          </Button>
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              className="auth-google-btn h-12 w-full text-base"
+              disabled={working || capabilitiesPending || !googleOAuthConfigured}
+              onClick={() => void handleGoogleSignIn()}
+            >
+              <GoogleGlyph />
+              {text("Continue with Google")}
+            </Button>
+            {!googleOAuthConfigured && (
+              <p className="mt-2 text-center text-xs text-muted-foreground" role="status">
+                {language === "es"
+                  ? "Inicio de sesión con Google deshabilitado: faltan GOOGLE_CLIENT_ID y GOOGLE_CLIENT_SECRET en el servidor."
+                  : "Google sign-in is disabled until GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are configured on the server."}
+              </p>
+            )}
 
-          <div className="my-6 flex items-center gap-3">
-            <span className="h-px flex-1 bg-border" />
-            <span className="text-sm text-muted-foreground">{text("Or")}</span>
-            <span className="h-px flex-1 bg-border" />
-          </div>
+            <div className="my-6 flex items-center gap-3">
+              <span className="h-px flex-1 bg-border" />
+              <span className="text-sm text-muted-foreground">{text("Or")}</span>
+              <span className="h-px flex-1 bg-border" />
+            </div>
+          </>
 
           {!confirmationSent && (
             <form className="space-y-4" onSubmit={(event) => void handleSubmit(event)}>

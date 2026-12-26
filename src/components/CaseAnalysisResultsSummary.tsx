@@ -1,8 +1,10 @@
-import { AlertTriangle, AudioLines, ScanFace, ShieldCheck, Waves } from "lucide-react";
+import { useMemo } from "react";
+import { AlertTriangle, AudioLines, Cpu, ScanFace, ShieldCheck, Waves } from "lucide-react";
 import {
   Area,
   AreaChart,
   CartesianGrid,
+  Legend,
   Line,
   LineChart,
   ResponsiveContainer,
@@ -13,6 +15,7 @@ import {
 
 import { Badge } from "@/components/ui/badge";
 import type { EvidenceBundle } from "@/lib/forensic/evidence-schema";
+import { classifyScreeningOutcome } from "@/lib/forensic/model-screening";
 import type { ForensicAnalysisReport } from "@/lib/forensic-engine";
 import type { FaceSamplingResult } from "@/lib/forensic/face-observation";
 import type { RppgAcquisitionResult } from "@/lib/forensic/rppg-observation";
@@ -51,17 +54,48 @@ export function CaseAnalysisResultsSummary({
   const faceCoverage = faceSampling?.quality.faceVisibleSampleFraction;
   const audioAvailable = report.mediaSpecs.hasAudio;
   const rppgStatus = rppgProcessing?.status ?? rppgAcquisition?.quality.status ?? "UNAVAILABLE";
-  const spectrumData =
-    rppgProcessing?.spectrum.map((bin) => ({
-      frequencyHz: bin.frequencyHz,
-      power: bin.power,
-    })) ?? [];
+  const spectrumData = useMemo(
+    () =>
+      rppgProcessing?.spectrum
+        .filter((bin) => Number.isFinite(bin.frequencyHz) && Number.isFinite(bin.power))
+        .map((bin) => ({
+          frequencyHz: bin.frequencyHz,
+          power: bin.power,
+        })) ?? [],
+    [rppgProcessing],
+  );
 
-  const timelineData = report.timeline.map((event) => ({
-    sampleIndex: event.sampleIndex,
-    audio: event.audioEnergy,
-    video: event.frameChange,
-  }));
+  const timelineData = useMemo(
+    () =>
+      report.timeline.map((event) => ({
+        sampleIndex: event.sampleIndex,
+        audio: event.audioEnergy,
+        video: event.frameChange,
+      })),
+    [report.timeline],
+  );
+
+  const visualScreeningRecord =
+    evidenceBundle?.evidence.find(
+      (record) => record.id === "visual-pretrained-deepfake-screening",
+    ) ?? null;
+  const audioScreeningRecord =
+    evidenceBundle?.evidence.find((record) => record.id === "audio-pretrained-spoof-screening") ??
+    null;
+  const visualScreeningOutcome = classifyScreeningOutcome({
+    status: visualScreeningRecord?.status === "AVAILABLE" ? "AVAILABLE" : "UNAVAILABLE",
+    score:
+      typeof visualScreeningRecord?.measurement.value === "number"
+        ? visualScreeningRecord.measurement.value
+        : null,
+  });
+  const audioScreeningOutcome = classifyScreeningOutcome({
+    status: audioScreeningRecord?.status === "AVAILABLE" ? "AVAILABLE" : "UNAVAILABLE",
+    score:
+      typeof audioScreeningRecord?.measurement.value === "number"
+        ? audioScreeningRecord.measurement.value
+        : null,
+  });
 
   return (
     <section
@@ -130,6 +164,57 @@ export function CaseAnalysisResultsSummary({
         </div>
       </div>
 
+      {(visualScreeningRecord || audioScreeningRecord) && (
+        <div className="space-y-3 rounded-lg border border-border bg-muted/15 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <Cpu className="size-4 text-primary" aria-hidden="true" />
+              {language === "es"
+                ? "Señales experimentales de cribado de IA"
+                : "Experimental AI screening signals"}
+            </div>
+            <Badge variant="outline" className="font-mono text-[10px] uppercase">
+              {language === "es" ? "EXPERIMENTAL · No calibrado" : "EXPERIMENTAL · Uncalibrated"}
+            </Badge>
+          </div>
+          <div className="grid gap-3 md:grid-cols-2">
+            <div className="rounded-md border border-border bg-card p-3.5 text-xs">
+              <p className="font-mono text-[10px] uppercase text-muted-foreground">
+                {language === "es" ? "Cribado visual (ViT INT8)" : "Visual screening (ViT INT8)"}
+              </p>
+              <p className="mt-1.5 text-sm font-semibold">{visualScreeningOutcome.label}</p>
+              <p className="mt-1 font-mono text-xs text-muted-foreground">
+                {visualScreeningRecord?.status === "AVAILABLE" &&
+                typeof visualScreeningRecord.measurement.value === "number"
+                  ? `Score ${visualScreeningRecord.measurement.value.toFixed(4)}${
+                      visualScreeningRecord.preprocessing.configuration["sampleCount"]
+                        ? ` · ${String(visualScreeningRecord.preprocessing.configuration["sampleCount"])} frame(s)`
+                        : ""
+                    }`
+                  : (visualScreeningRecord?.explanation.limitations[0] ?? text("Unavailable"))}
+              </p>
+            </div>
+            <div className="rounded-md border border-border bg-card p-3.5 text-xs">
+              <p className="font-mono text-[10px] uppercase text-muted-foreground">
+                {language === "es" ? "Cribado de audio (AASIST)" : "Audio screening (AASIST)"}
+              </p>
+              <p className="mt-1.5 text-sm font-semibold">{audioScreeningOutcome.label}</p>
+              <p className="mt-1 font-mono text-xs text-muted-foreground">
+                {audioScreeningRecord?.status === "AVAILABLE" &&
+                typeof audioScreeningRecord.measurement.value === "number"
+                  ? `Score ${audioScreeningRecord.measurement.value.toFixed(4)}`
+                  : (audioScreeningRecord?.explanation.limitations[0] ?? text("Unavailable"))}
+              </p>
+            </div>
+          </div>
+          <p className="text-[11px] leading-5 text-muted-foreground">
+            {language === "es"
+              ? "Las puntuaciones son señales experimentales no calibradas ejecutadas localmente. La ausencia de indicadores detectados no demuestra autenticidad; el dictamen general sigue siendo INCONCLUSIVE."
+              : "Scores are uncalibrated experimental browser-local signals. Absence of detected indicators does not prove authenticity; the overall case disposition remains INCONCLUSIVE."}
+          </p>
+        </div>
+      )}
+
       <div className="grid gap-4 xl:grid-cols-2">
         <div className="min-w-0 rounded-lg border border-border p-4">
           <div className="mb-3 flex items-center justify-between gap-2">
@@ -141,43 +226,72 @@ export function CaseAnalysisResultsSummary({
             </div>
             <ShieldCheck className="size-4 text-primary" aria-hidden="true" />
           </div>
-          <div className="h-52 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={timelineData} margin={{ top: 8, right: 10, left: -18, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" opacity={0.18} />
-                <XAxis
-                  dataKey="sampleIndex"
-                  tickFormatter={(value) => `W${value}`}
-                  tick={{ fontSize: 10 }}
-                />
-                <YAxis domain={[0, 100]} tick={{ fontSize: 10 }} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: "var(--popover)",
-                    borderColor: "var(--border)",
-                    borderRadius: "8px",
-                    fontSize: "12px",
-                  }}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="audio"
-                  name={text("Audio energy")}
-                  stroke="var(--chart-1)"
-                  fill="var(--chart-1)"
-                  fillOpacity={0.16}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="video"
-                  name={text("Video frame change")}
-                  stroke="var(--chart-4)"
-                  fill="var(--chart-4)"
-                  fillOpacity={0.08}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
+          <figure className="m-0">
+            <figcaption className="sr-only">
+              {text("Normalized evidence timeline table")}
+            </figcaption>
+            <div className="h-52 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart
+                  data={timelineData}
+                  margin={{ top: 8, right: 10, left: -12, bottom: 16 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" opacity={0.18} />
+                  <XAxis
+                    dataKey="sampleIndex"
+                    tickFormatter={(value) => `W${value}`}
+                    tick={{ fontSize: 10 }}
+                    label={{
+                      value: text("Window"),
+                      position: "insideBottom",
+                      offset: -8,
+                      fontSize: 10,
+                      fill: "var(--muted-foreground)",
+                    }}
+                  />
+                  <YAxis
+                    domain={[0, 100]}
+                    tick={{ fontSize: 10 }}
+                    label={{
+                      value: "0–100",
+                      angle: -90,
+                      position: "insideLeft",
+                      offset: 18,
+                      fontSize: 10,
+                      fill: "var(--muted-foreground)",
+                    }}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: "var(--popover)",
+                      borderColor: "var(--border)",
+                      borderRadius: "8px",
+                      fontSize: "12px",
+                    }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: "11px", paddingTop: "4px" }} />
+                  <Area
+                    type="monotone"
+                    dataKey="audio"
+                    name={text("Audio energy")}
+                    stroke="var(--chart-1)"
+                    fill="var(--chart-1)"
+                    fillOpacity={0.16}
+                    connectNulls={false}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="video"
+                    name={text("Video frame change")}
+                    stroke="var(--chart-4)"
+                    fill="var(--chart-4)"
+                    fillOpacity={0.08}
+                    connectNulls={false}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </figure>
           <table className="mt-3 w-full border-collapse text-left text-xs">
             <caption className="sr-only">{text("Normalized evidence timeline table")}</caption>
             <thead>
@@ -208,38 +322,78 @@ export function CaseAnalysisResultsSummary({
           </div>
           {spectrumData.length > 0 ? (
             <>
-              <div className="h-52 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart
-                    data={spectrumData}
-                    margin={{ top: 8, right: 10, left: -18, bottom: 0 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" opacity={0.18} />
-                    <XAxis
-                      dataKey="frequencyHz"
-                      tickFormatter={(value) => Number(value).toFixed(1)}
-                      tick={{ fontSize: 10 }}
-                    />
-                    <YAxis tick={{ fontSize: 10 }} />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: "var(--popover)",
-                        borderColor: "var(--border)",
-                        borderRadius: "8px",
-                        fontSize: "12px",
-                      }}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="power"
-                      name={text("Engineering spectral power")}
-                      stroke="var(--chart-2)"
-                      dot={false}
-                      strokeWidth={2}
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
+              <figure className="m-0">
+                <figcaption className="sr-only">
+                  {text("rPPG engineering spectrum")} (Hz vs relative spectral power)
+                </figcaption>
+                <div className="h-52 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart
+                      data={spectrumData}
+                      margin={{ top: 8, right: 10, left: -6, bottom: 16 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" opacity={0.18} />
+                      <XAxis
+                        dataKey="frequencyHz"
+                        tickFormatter={(value) =>
+                          Number.isFinite(Number(value)) ? `${Number(value).toFixed(1)}` : ""
+                        }
+                        tick={{ fontSize: 10 }}
+                        label={{
+                          value: "Hz",
+                          position: "insideBottom",
+                          offset: -8,
+                          fontSize: 10,
+                          fill: "var(--muted-foreground)",
+                        }}
+                      />
+                      <YAxis
+                        tick={{ fontSize: 10 }}
+                        tickFormatter={(value) =>
+                          Number.isFinite(Number(value)) ? Number(value).toPrecision(2) : ""
+                        }
+                        label={{
+                          value: "Power",
+                          angle: -90,
+                          position: "insideLeft",
+                          offset: 12,
+                          fontSize: 10,
+                          fill: "var(--muted-foreground)",
+                        }}
+                      />
+                      <Tooltip
+                        formatter={(value: unknown) => [
+                          typeof value === "number" && Number.isFinite(value)
+                            ? value.toPrecision(4)
+                            : "Unavailable",
+                          text("Engineering spectral power"),
+                        ]}
+                        labelFormatter={(label: unknown) =>
+                          typeof label === "number" && Number.isFinite(label)
+                            ? `${label.toFixed(3)} Hz`
+                            : ""
+                        }
+                        contentStyle={{
+                          backgroundColor: "var(--popover)",
+                          borderColor: "var(--border)",
+                          borderRadius: "8px",
+                          fontSize: "12px",
+                        }}
+                      />
+                      <Legend wrapperStyle={{ fontSize: "11px", paddingTop: "4px" }} />
+                      <Line
+                        type="monotone"
+                        dataKey="power"
+                        name={text("Engineering spectral power")}
+                        stroke="var(--chart-2)"
+                        dot={false}
+                        strokeWidth={2}
+                        connectNulls={false}
+                      />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              </figure>
               <p className="mt-3 text-xs text-muted-foreground">
                 {text("Spectrum source:")} {rppgProcessing?.engineVersion ?? text("Unavailable")}
               </p>

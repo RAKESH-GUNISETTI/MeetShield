@@ -4,11 +4,10 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, LoaderCircle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { supabase } from "@/integrations/supabase/client";
-import { AUTH_USER_QUERY_KEY, ensureAuthProfile } from "@/lib/auth-profile";
+import { AUTH_USER_QUERY_KEY } from "@/lib/auth-profile";
+import { pgGetSessionAndProfileServerFn } from "@/lib/postgres-workflows";
 import { PublicLanguageToggle } from "@/components/PublicLanguageToggle";
 import { usePublicLanguage } from "@/hooks/use-public-language";
-import type { SupportedLanguage } from "@/lib/preferences";
 import { workspaceText, type WorkspaceCopyKey } from "@/lib/workspace-copy";
 
 export const Route = createFileRoute("/auth_/callback")({
@@ -17,16 +16,6 @@ export const Route = createFileRoute("/auth_/callback")({
   }),
   component: AuthCallbackPage,
 });
-
-function callbackErrorMessage(error: unknown, language: SupportedLanguage): string {
-  if (error instanceof Error && /cancel|denied|permission/i.test(error.message)) {
-    return workspaceText(language, "Google sign-in was cancelled or permission was denied.");
-  }
-  if (error instanceof Error && /session/i.test(error.message)) {
-    return workspaceText(language, "The sign-in callback did not create a session.");
-  }
-  return workspaceText(language, "Google sign-in could not be completed.");
-}
 
 function AuthCallbackPage() {
   const navigate = useNavigate();
@@ -41,40 +30,24 @@ function AuthCallbackPage() {
     void (async () => {
       try {
         const query = new URLSearchParams(window.location.search);
-        const hash = new URLSearchParams(window.location.hash.slice(1));
-        const oauthError =
-          query.get("error_description") ||
-          query.get("error") ||
-          hash.get("error_description") ||
-          hash.get("error");
+        const oauthError = query.get("error_description") || query.get("error");
         if (oauthError) {
-          if (/access_denied|cancel|denied/i.test(oauthError)) {
-            throw new Error(
-              workspaceText(language, "Google sign-in was cancelled or permission was denied."),
-            );
-          }
-          throw new Error(decodeURIComponent(oauthError.replaceAll("+", " ")));
-        }
-
-        const code = query.get("code");
-        if (code) {
-          const { error } = await supabase.auth.exchangeCodeForSession(code);
-          if (error) throw error;
-        }
-
-        const { data, error } = await supabase.auth.getSession();
-        if (error) throw error;
-        if (!data.session) {
           throw new Error(
-            workspaceText(language, "The sign-in callback did not create a session."),
+            /access_denied|cancel|denied/i.test(oauthError)
+              ? workspaceText(language, "Google sign-in was cancelled or permission was denied.")
+              : workspaceText(language, "Google sign-in could not be completed."),
           );
         }
-        queryClient.setQueryData(AUTH_USER_QUERY_KEY, data.session.user);
-        void ensureAuthProfile(data.session.user).catch(() => undefined);
+        const sessionRes = await pgGetSessionAndProfileServerFn();
+        queryClient.setQueryData(AUTH_USER_QUERY_KEY, sessionRes.user);
         if (active) void navigate({ to: "/", replace: true });
       } catch (error) {
         if (active) {
-          setErrorMessage(callbackErrorMessage(error, language));
+          setErrorMessage(
+            error instanceof Error
+              ? error.message
+              : workspaceText(language, "Google sign-in could not be completed."),
+          );
           setWorking(false);
         }
       }
@@ -90,11 +63,7 @@ function AuthCallbackPage() {
         <PublicLanguageToggle language={language} onLanguageChange={setLanguage} />
       </div>
       <section className="w-full max-w-[440px] rounded-md border border-border bg-card p-6 text-center shadow-2xl sm:p-8">
-        <img
-          src="/meetshield-logo.png"
-          alt=""
-          className="mx-auto size-10 rounded-md object-cover"
-        />
+        <img src="/meetshield-logo.png" alt="" className="mx-auto size-10 object-contain" />
         <h1 className="mt-5 text-2xl font-semibold">{text("Completing secure sign-in")}</h1>
         {working ? (
           <p

@@ -13,6 +13,7 @@ import {
 import {
   AlertTriangle,
   CalendarClock,
+  Download,
   HardDrive,
   Lock,
   ShieldCheck,
@@ -35,10 +36,8 @@ import {
 import { formatNumber, formatTimestamp, type SupportedLanguage } from "@/lib/preferences";
 import { hasPermission, type UserRole } from "@/lib/rbac";
 import { RETENTION_POLICIES, type RetentionPolicy } from "@/lib/security";
-import {
-  RELATIONAL_WORKFLOW_WRITES_AVAILABLE,
-  WORKFLOW_PERSISTENCE_BLOCKED_MESSAGE,
-} from "@/lib/workflow-persistence";
+const WORKFLOW_PERSISTENCE_BLOCKED_MESSAGE =
+  "Relational workflow writes are currently disabled." as const;
 import { type CaseRetentionState } from "@/lib/vault-storage";
 import {
   getLocalizedRetentionPolicyLabel,
@@ -47,20 +46,24 @@ import {
 } from "@/lib/workspace-copy";
 
 export function RetentionControlsPanel({
+  caseId,
   retention,
   role,
   language,
   timezone,
   lastAnalyzedFile,
+  relationalWritesAvailable = true,
   onUpdatePolicy,
   onRetainFile,
   onPurgeMedia,
 }: {
+  caseId?: string;
   retention: CaseRetentionState;
   role: UserRole;
   language: SupportedLanguage;
   timezone: string;
   lastAnalyzedFile: File | null;
+  relationalWritesAvailable?: boolean;
   onUpdatePolicy: (policy: RetentionPolicy, legalHoldReason?: string) => Promise<void>;
   onRetainFile: (file: File) => Promise<void>;
   onPurgeMedia: () => Promise<void>;
@@ -78,8 +81,8 @@ export function RetentionControlsPanel({
     workspaceText(language, key, values);
 
   async function handleSavePolicy() {
-    if (!RELATIONAL_WORKFLOW_WRITES_AVAILABLE) {
-      toast.error(text(WORKFLOW_PERSISTENCE_BLOCKED_MESSAGE));
+    if (!relationalWritesAvailable) {
+      toast.error(WORKFLOW_PERSISTENCE_BLOCKED_MESSAGE);
       return;
     }
     if (!canManageRetention) {
@@ -106,8 +109,8 @@ export function RetentionControlsPanel({
   }
 
   async function handleUploadToVault(file: File) {
-    if (!RELATIONAL_WORKFLOW_WRITES_AVAILABLE) {
-      toast.error(text(WORKFLOW_PERSISTENCE_BLOCKED_MESSAGE));
+    if (!relationalWritesAvailable) {
+      toast.error(WORKFLOW_PERSISTENCE_BLOCKED_MESSAGE);
       return;
     }
     if (!canRetainMedia) {
@@ -135,8 +138,8 @@ export function RetentionControlsPanel({
   }
 
   async function handlePurge() {
-    if (!RELATIONAL_WORKFLOW_WRITES_AVAILABLE) {
-      toast.error(text(WORKFLOW_PERSISTENCE_BLOCKED_MESSAGE));
+    if (!relationalWritesAvailable) {
+      toast.error(WORKFLOW_PERSISTENCE_BLOCKED_MESSAGE);
       return;
     }
     if (!canDeleteMedia) {
@@ -158,36 +161,62 @@ export function RetentionControlsPanel({
     <div className="space-y-6">
       <div className="grid gap-6 lg:grid-cols-2">
         {/* Policy configuration */}
-        <section className="space-y-4 rounded-xl border border-border bg-card p-6">
+        <section className="min-w-0 space-y-4 rounded-xl border border-border bg-card p-6">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <CalendarClock className="size-4 text-primary" aria-hidden="true" />
-              <h2 className="text-base font-semibold">{text("Retention Metadata Snapshot")}</h2>
+              <h2 className="text-base font-semibold">
+                {relationalWritesAvailable
+                  ? language === "es"
+                    ? "Política de retención y custodia"
+                    : "Retention & Legal Hold Policy"
+                  : text("Retention Metadata Snapshot")}
+              </h2>
             </div>
             <Badge variant="outline" className="font-mono text-[10px] uppercase">
-              {retention.policy === "LEGAL_HOLD" ? text("Hold Snapshot") : text("Storage Snapshot")}
+              {retention.policy === "LEGAL_HOLD"
+                ? relationalWritesAvailable
+                  ? language === "es"
+                    ? "Retención legal"
+                    : "Legal Hold"
+                  : text("Hold Snapshot")
+                : relationalWritesAvailable
+                  ? language === "es"
+                    ? "PostgreSQL"
+                    : "PostgreSQL Policy"
+                  : text("Storage Snapshot")}
             </Badge>
           </div>
           <p className="text-xs leading-5 text-muted-foreground">
-            {text(
-              "Retention values below are read from owner-editable Storage JSON. Expiry deadlines are not enforced by a scheduled server process.",
-            )}
+            {relationalWritesAvailable
+              ? language === "es"
+                ? "La política y los bloqueos por retención legal se aplican en el servidor y PostgreSQL. La purga automática programada está desactivada por defecto."
+                : "Policy rules and Legal Hold protections are enforced server-side in PostgreSQL. Scheduled automatic deletion stays disabled unless explicitly activated by the operator."
+              : text(
+                  "Retention values below are read from owner-editable Storage JSON. Expiry deadlines are not enforced by a scheduled server process.",
+                )}
           </p>
 
-          {!RELATIONAL_WORKFLOW_WRITES_AVAILABLE && (
+          {!relationalWritesAvailable && (
             <p
               className="rounded-md border border-chart-2/35 bg-chart-2/10 p-3 text-xs leading-5 text-foreground"
               role="status"
             >
-              {text(WORKFLOW_PERSISTENCE_BLOCKED_MESSAGE)}
+              {WORKFLOW_PERSISTENCE_BLOCKED_MESSAGE}
             </p>
           )}
 
           <div className="space-y-2">
-            <Label htmlFor="retention-policy-select">{text("Stored policy value")}</Label>
+            <Label htmlFor="retention-policy-select">
+              {relationalWritesAvailable
+                ? language === "es"
+                  ? "Política de retención"
+                  : "Retention policy"
+                : text("Stored policy value")}
+            </Label>
             <Select
               value={policy}
-              disabled={!canManageRetention || !RELATIONAL_WORKFLOW_WRITES_AVAILABLE}
+              disabled={!canManageRetention || !relationalWritesAvailable}
               onValueChange={(val) => setPolicy(val as RetentionPolicy)}
             >
               <SelectTrigger id="retention-policy-select">
@@ -217,31 +246,45 @@ export function RetentionControlsPanel({
           )}
 
           <div className="rounded-lg border border-border bg-muted/25 p-3.5 text-xs">
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">{text("Stored expiry deadline")}</span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-muted-foreground">
+                {relationalWritesAvailable
+                  ? language === "es"
+                    ? "Fecha límite de vencimiento"
+                    : "Expiry deadline"
+                  : text("Stored expiry deadline")}
+              </span>
               <span className="font-mono font-medium">
                 {retention.expiresAt
                   ? formatTimestamp(retention.expiresAt, { language, timezone })
                   : retention.policy === "LEGAL_HOLD"
-                    ? text("Deadline suppressed (not enforced)")
+                    ? relationalWritesAvailable
+                      ? language === "es"
+                        ? "Suspendida (retención legal activa)"
+                        : "Suppressed (Legal Hold active)"
+                      : text("Deadline suppressed (not enforced)")
                     : text("None (Zero-Retention)")}
               </span>
             </div>
             {retention.autoPurgedAt && (
               <p className="mt-2 font-mono text-[10px] uppercase text-chart-2">
-                {text(
-                  "Legacy Storage record says media was purged on {date}; this is unverified.",
-                  {
-                    date: formatTimestamp(retention.autoPurgedAt, { language, timezone }),
-                  },
-                )}
+                {relationalWritesAvailable
+                  ? language === "es"
+                    ? `Artefacto purgado el ${formatTimestamp(retention.autoPurgedAt, { language, timezone })}.`
+                    : `Artifact purged on ${formatTimestamp(retention.autoPurgedAt, { language, timezone })}.`
+                  : text(
+                      "Legacy Storage record says media was purged on {date}; this is unverified.",
+                      {
+                        date: formatTimestamp(retention.autoPurgedAt, { language, timezone }),
+                      },
+                    )}
               </p>
             )}
           </div>
 
           <Button
             type="button"
-            disabled={!canManageRetention || !RELATIONAL_WORKFLOW_WRITES_AVAILABLE || savingPolicy}
+            disabled={!canManageRetention || !relationalWritesAvailable || savingPolicy}
             onClick={() => void handleSavePolicy()}
           >
             {savingPolicy ? text("Saving policy...") : text("Apply retention policy")}
@@ -249,14 +292,25 @@ export function RetentionControlsPanel({
         </section>
 
         {/* Private Vault Media Artifact */}
-        <section className="space-y-4 rounded-xl border border-border bg-card p-6">
+        <section className="min-w-0 space-y-4 rounded-xl border border-border bg-card p-6">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <HardDrive className="size-4 text-primary" aria-hidden="true" />
-              <h2 className="text-base font-semibold">{text("Legacy Retained Media Reference")}</h2>
+              <h2 className="text-base font-semibold">
+                {relationalWritesAvailable
+                  ? language === "es"
+                    ? "Artefacto en almacenamiento privado"
+                    : "Private Storage Artifact"
+                  : text("Legacy Retained Media Reference")}
+              </h2>
             </div>
             <span className="inline-flex items-center gap-1 font-mono text-[10px] uppercase text-chart-1">
-              <Lock className="size-3" aria-hidden="true" /> {text("Cloud policy unverified")}
+              <Lock className="size-3" aria-hidden="true" />{" "}
+              {relationalWritesAvailable
+                ? language === "es"
+                  ? "Privado · autenticado"
+                  : "Private · auth-gated"
+                : text("Cloud policy unverified")}
             </span>
           </div>
 
@@ -271,15 +325,21 @@ export function RetentionControlsPanel({
                       maximumFractionDigits: 1,
                     })}{" "}
                     KB ·{" "}
-                    {text("Legacy scan label: {status} (unverified)", {
-                      status: retention.scanStatus,
-                    })}
+                    {relationalWritesAvailable
+                      ? language === "es"
+                        ? `Verificación estructural: ${retention.scanStatus}`
+                        : `Structural check: ${retention.scanStatus}`
+                      : text("Legacy scan label: {status} (unverified)", {
+                          status: retention.scanStatus,
+                        })}
                   </p>
                   {retention.retainedMediaSha256 && (
                     <p className="mt-1 truncate font-mono text-[10px] text-muted-foreground">
-                      {text("Stored SHA-256 (unverified): {sha}", {
-                        sha: retention.retainedMediaSha256,
-                      })}
+                      {relationalWritesAvailable
+                        ? `SHA-256: ${retention.retainedMediaSha256}`
+                        : text("Stored SHA-256 (unverified): {sha}", {
+                            sha: retention.retainedMediaSha256,
+                          })}
                     </p>
                   )}
                 </div>
@@ -287,13 +347,24 @@ export function RetentionControlsPanel({
               </div>
 
               <div className="flex flex-wrap gap-2">
+                {caseId && relationalWritesAvailable && retention.retainedMediaPath && (
+                  <Button asChild type="button" variant="outline" size="sm">
+                    <a
+                      href={`/api/vault/artifact?caseId=${encodeURIComponent(caseId)}&key=${encodeURIComponent(retention.retainedMediaPath)}`}
+                      download={retention.retainedMediaName || undefined}
+                    >
+                      <Download className="size-3.5" aria-hidden="true" />
+                      {text("Download retained artifact")}
+                    </a>
+                  </Button>
+                )}
                 <AlertDialog>
                   <AlertDialogTrigger asChild>
                     <Button
                       type="button"
                       variant="destructive"
                       size="sm"
-                      disabled={!canDeleteMedia || !RELATIONAL_WORKFLOW_WRITES_AVAILABLE || purging}
+                      disabled={!canDeleteMedia || !relationalWritesAvailable || purging}
                     >
                       <Trash2 className="size-3.5" aria-hidden="true" />
                       {purging ? text("Purging...") : text("Manual purge media")}
@@ -303,15 +374,19 @@ export function RetentionControlsPanel({
                     <AlertDialogHeader>
                       <AlertDialogTitle>{text("Purge retained evidence media?")}</AlertDialogTitle>
                       <AlertDialogDescription>
-                        {text(
-                          "Purge is unavailable until a trusted deletion workflow and relational retry state are configured.",
-                        )}
+                        {relationalWritesAvailable
+                          ? language === "es"
+                            ? "Esto eliminará permanentemente el artefacto del almacenamiento privado y registrará un evento inmutable de auditoría. Bloqueado si existe retención legal."
+                            : "This permanently removes the retained artifact from private storage and records an immutable audit event. Blocked while Legal Hold is active."
+                          : text(
+                              "Purge is unavailable until a trusted deletion workflow and relational retry state are configured.",
+                            )}
                       </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                       <AlertDialogCancel>{text("Cancel")}</AlertDialogCancel>
                       <AlertDialogAction
-                        disabled={!RELATIONAL_WORKFLOW_WRITES_AVAILABLE}
+                        disabled={!relationalWritesAvailable}
                         onClick={() => void handlePurge()}
                       >
                         {text("Purge media")}
@@ -324,12 +399,20 @@ export function RetentionControlsPanel({
           ) : (
             <div className="space-y-3 rounded-lg border border-dashed border-border bg-muted/20 p-5">
               <p className="text-sm font-medium">
-                {text("No retained media reference in this snapshot")}
+                {relationalWritesAvailable
+                  ? language === "es"
+                    ? "Ningún artefacto retenido para este expediente"
+                    : "No retained media artifact stored for this case"
+                  : text("No retained media reference in this snapshot")}
               </p>
               <p className="text-xs leading-5 text-muted-foreground">
-                {text(
-                  "Media analysis stays in the browser. Evidence retention is currently disabled because Cloud-managed role and deletion policies are not available.",
-                )}
+                {relationalWritesAvailable
+                  ? language === "es"
+                    ? "El análisis permanece en el navegador. Solo los archivos que retengas explícitamente (con una política distinta de cero retención) se almacenan en privado."
+                    : "Media analysis stays strictly in your browser. Only files you explicitly retain under a non-zero retention policy are persisted in private storage."
+                  : text(
+                      "Media analysis stays in the browser. Evidence retention is currently disabled because Cloud-managed role and deletion policies are not available.",
+                    )}
               </p>
 
               <div className="flex flex-wrap gap-2 pt-1">
@@ -337,9 +420,7 @@ export function RetentionControlsPanel({
                   <Button
                     type="button"
                     size="sm"
-                    disabled={
-                      !canRetainMedia || !RELATIONAL_WORKFLOW_WRITES_AVAILABLE || uploadingMedia
-                    }
+                    disabled={!canRetainMedia || !relationalWritesAvailable || uploadingMedia}
                     onClick={() => void handleUploadToVault(lastAnalyzedFile)}
                   >
                     <UploadCloud className="size-4" aria-hidden="true" />
@@ -350,7 +431,7 @@ export function RetentionControlsPanel({
                 )}
                 <label
                   className={`inline-flex items-center gap-2 rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium ${
-                    canRetainMedia && RELATIONAL_WORKFLOW_WRITES_AVAILABLE
+                    canRetainMedia && relationalWritesAvailable
                       ? "cursor-pointer hover:bg-accent"
                       : "cursor-not-allowed opacity-50"
                   }`}
@@ -363,9 +444,7 @@ export function RetentionControlsPanel({
                     type="file"
                     accept="video/mp4,video/webm,video/quicktime,audio/wav,audio/mpeg,audio/webm"
                     className="sr-only"
-                    disabled={
-                      !canRetainMedia || !RELATIONAL_WORKFLOW_WRITES_AVAILABLE || uploadingMedia
-                    }
+                    disabled={!canRetainMedia || !relationalWritesAvailable || uploadingMedia}
                     onChange={(event) => void handleFileSelect(event)}
                   />
                 </label>
@@ -376,9 +455,13 @@ export function RetentionControlsPanel({
           <div className="flex items-start gap-2.5 border-t border-border pt-3 text-xs text-muted-foreground">
             <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
             <span>
-              {text(
-                "Local file checks validate structure and SHA-256 only; they are not malware scanning. Cloud retention is disabled.",
-              )}
+              {relationalWritesAvailable
+                ? language === "es"
+                  ? "Las verificaciones locales comprueban estructura y SHA-256; no son un escaneo antivirus. Solo los artefactos retenidos explícitamente se guardan en almacenamiento privado."
+                  : "Local file checks validate structure and SHA-256 only; they are not malware scanning. Only explicitly retained artifacts are persisted in private storage."
+                : text(
+                    "Local file checks validate structure and SHA-256 only; they are not malware scanning. Cloud retention is disabled.",
+                  )}
             </span>
           </div>
         </section>

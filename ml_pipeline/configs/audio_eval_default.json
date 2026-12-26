@@ -1,0 +1,26 @@
+{
+  "schema_version": "meetshield-audio-eval-config-v1",
+  "model_id": "aasist-asvspoof2019-la",
+  "model_path": "public/models/aasist.onnx",
+  "expected_sha256": "130e536266b7c537f9a13029e1612a9f392fd1cc827783683b6d1c062a3db5e1",
+  "input": {
+    "name": "wav",
+    "shape": [1, 64600],
+    "sample_rate_hz": 16000,
+    "dtype": "float32",
+    "padding_policy": "truncate_or_tile_repeat"
+  },
+  "output": {
+    "name": "logits",
+    "shape": [1, 2],
+    "semantics": "[spoof_logit, bonafide_logit]"
+  },
+  "thresholds": {
+    "no_supported_indicators_max": 0.35,
+    "potential_indicators_min": 0.65
+  },
+  "min_tdcf": {
+    "enabled": false,
+    "note": "Requires external ASV system scores (target/nontarget/spoof) and cost parameters (Cmiss, Cfa, Cfa_spoof, Ptar, Pnon, Pspoof)."
+  }
+}

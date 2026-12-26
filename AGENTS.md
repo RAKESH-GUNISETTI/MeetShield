@@ -1,33 +1,17 @@
-<!-- LOVABLE:BEGIN -->
-> [!IMPORTANT]
-> This project is connected to [Lovable](https://lovable.dev). Avoid rewriting
-> published git history — force pushing, or rebasing/amending/squashing commits
-> that are already pushed — as it rewrites history on Lovable's side and the
-> user will likely lose their project history.
->
-> Commits you push to the connected branch sync back to Lovable and show up in
-> the editor, so keep the branch in a working state.
+# AGENTS.md — MeetShield Evidence Vault
 
-## What Lovable manages
+Repository-wide engineering rules for AI coding agents and contributors.
 
-Rules outside this block are the project's own. Change the pieces below in
-Lovable, not by hand. With the [Lovable MCP](https://mcp.lovable.dev)
-connected, `send_message` asks Lovable to do it; otherwise ask the user to
-use the editor.
+## Architecture
 
-- **Database.** Do not add or edit `supabase/migrations/` or `drizzle/`.
-  Ask Lovable to change the schema.
-- **Generated files.** Do not edit a file whose header says it is automatically
-  generated.
-- **AI gateway.** Keep model calls on Lovable's gateway, and keep
-  `LOVABLE_API_KEY` out of browser code.
-- **Connectors.** Lovable provides native connectors. `list_connectors` shows
-  which are enabled; `add_connector` only returns the dashboard link. When a
-  connector is enabled, calls go through the connector gateway and need
-  `LOVABLE_API_KEY`. When Lovable does not provide one, users can bring their
-  own key and store it in Secrets.
-- **Secrets.** Lovable manages them. Do not put secret values in the repo.
-<!-- LOVABLE:END -->
+- **PostgreSQL only.** PostgreSQL is the sole backend database and private artifact store (`public.media_artifact_blobs` BYTEA with `FORCE RLS`, SHA-256 verification, and a 10 MiB hard cap). Do not reintroduce Supabase, Lovable Cloud, S3, Docker, or local-filesystem artifact storage.
+- **Browser-local media analysis.** Raw meeting recordings, camera/mic/screen streams, decoded video frames, audio buffers, facial observations, and embeddings must remain strictly in the browser and never be uploaded to PostgreSQL or remote APIs.
+- **Authentication & RBAC.** Use Better Auth backed by PostgreSQL (email/password + optional Google OAuth). Always derive roles authoritatively from `public."user"."role"` on the server; enforce owner-scoped RLS and append-only `public.audit_events`.
+- **Scientific honesty.** Do not fabricate accuracy claims, confidence verdicts, identity recognition, speaker matching, or authenticity/fraud/manipulation conclusions. Phase 1 reports remain `INCONCLUSIVE`. `public/models/community-forensics-vit-int8.onnx` is an INT8 inference-only model and cannot be directly fine-tuned.
+- **Preserved assets & licenses.** Keep `public/models/`, `public/ort-wasm/`, `public/mediapipe-wasm/`, and unmodified LGPL-2.1 `public/libav/avbridge/` together with their license notices.
 
-## MeetShield architecture
-- Keep raw meeting-media analysis in the browser; store case records and append-only activity in Lovable Cloud, and retain files only in private, case-owner-scoped storage so investigations stay private without losing accountability.
+## Git & Verification Rules
+
+- Never commit, stage, push, reset, clean, stash, or overwrite unrelated user changes.
+- Never read/print/commit secrets from `.env.local`.
+- Run `npm run quality:all` before declaring major changes complete.

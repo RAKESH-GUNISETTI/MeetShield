@@ -2,7 +2,9 @@ import { timingSafeEqual } from "node:crypto";
 import { createFileRoute } from "@tanstack/react-router";
 
 function verifyCronBearer(request: Request): "unconfigured" | "unauthorized" | "authorized" {
-  const configured = process.env["MEETSHIELD_CRON_SECRET"]?.trim() ?? "";
+  // Support MEETSHIELD_CRON_SECRET (primary) or Vercel Cron's native CRON_SECRET.
+  const configured =
+    process.env["MEETSHIELD_CRON_SECRET"]?.trim() || process.env["CRON_SECRET"]?.trim() || "";
   if (!configured) return "unconfigured";
 
   const authHeader = request.headers.get("authorization") ?? "";
@@ -47,12 +49,19 @@ async function handleCronSweep(request: Request): Promise<Response> {
       headers: { "content-type": "application/json", "cache-control": "no-store" },
     });
   } catch (error) {
+    console.error("[MeetShield cron job sweep failed]", error);
+    const safeError =
+      process.env["NODE_ENV"] === "production"
+        ? "Bounded job sweep failed."
+        : error instanceof Error
+          ? error.message
+          : "Bounded job sweep failed.";
     return new Response(
       JSON.stringify({
         ok: false,
-        error: error instanceof Error ? error.message : "Bounded job sweep failed.",
+        error: safeError,
       }),
-      { status: 500, headers: { "content-type": "application/json" } },
+      { status: 500, headers: { "content-type": "application/json", "cache-control": "no-store" } },
     );
   }
 }

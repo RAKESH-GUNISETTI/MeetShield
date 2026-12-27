@@ -3,6 +3,7 @@
 Privacy-first, browser-local deepfake screening and case-evidence console backed exclusively by **PostgreSQL** and **Better Auth**.
 
 - **Repository:** <https://github.com/RAKESH-GUNISETTI/MeetShield>
+- **Production deployment guide (Vercel + Neon Free):** [DEPLOYMENT.md](DEPLOYMENT.md)
 - **Product & architecture specs:** [MeetShield_PRD_v1.docx](MeetShield_PRD_v1.docx) and [MeetShield_MVP_Implementation_Blueprint_v1.docx](MeetShield_MVP_Implementation_Blueprint_v1.docx)
 - **Research & dataset workflow:** [research/README.md](research/README.md)
 - **Agent engineering rules:** [AGENTS.md](AGENTS.md)
@@ -54,7 +55,7 @@ Copy `.env.example` to `.env.local` (gitignored) and set:
   - `MEETSHIELD_EMAIL_FROM`, `MEETSHIELD_EMAIL_FROM_NAME`
 - Optional `MEETSHIELD_CRON_SECRET` for `/api/cron/jobs`
 
-> **Security note:** The repository currently tracks a legacy `.env` file containing old Supabase placeholder keys (`SUPABASE_*` / `VITE_SUPABASE_*`). These are no longer used by the runtime; keep real secrets exclusively in gitignored `.env.local`.
+> **Security note:** `.env` and `.env.local` are ignored and untracked in current `HEAD` (`369ff92`); only `.env.example` is tracked. Historical commits (such as `02f8c31`) still retain legacy unused Supabase placeholder keys—do not assume history has been rewritten. Keep real credentials strictly in gitignored `.env.local` and hosting environment variables.
 
 ### 3. Install, migrate, and run
 

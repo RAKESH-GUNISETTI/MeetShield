@@ -1,5 +1,8 @@
 -- Manual role bootstrap template (table grants/revokes run in 0004_least_privilege_grants.sql).
 -- Replace both placeholder passwords with strong unique values before executing on a fresh cluster.
+-- Managed PostgreSQL (e.g., Neon Free): run this script in the SQL Editor or via psql as the
+-- database owner (e.g., neondb_owner) so meetshield_app is created WITHOUT neon_superuser /
+-- admin privileges, then run migrations as that owner via MEETSHIELD_MIGRATION_DATABASE_URL.
 
 DO $$
 BEGIN

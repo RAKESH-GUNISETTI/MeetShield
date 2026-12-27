@@ -36,14 +36,21 @@ export const Route = createFileRoute("/api/vault/artifact")({
           });
         } catch (error) {
           const msg = error instanceof Error ? error.message : "Unauthorized";
-          const status = /unauthorized/i.test(msg)
-            ? 401
-            : /integrity verification failed|sha-256 mismatch/i.test(msg)
-              ? 500
-              : 404;
-          return new Response(JSON.stringify({ error: msg }), {
+          const isUnauthorized = /unauthorized/i.test(msg);
+          const isIntegrity = /integrity verification failed|sha-256 mismatch/i.test(msg);
+          const isNotFound =
+            /not found|does not exist|no retained artifact|invalid private storage key/i.test(msg);
+          const status = isUnauthorized ? 401 : isIntegrity ? 500 : isNotFound ? 404 : 500;
+          if (status === 500) {
+            console.error("[MeetShield artifact download error]", error);
+          }
+          const safeError =
+            process.env["NODE_ENV"] === "production" && status === 500 && !isIntegrity
+              ? "Unable to retrieve private artifact."
+              : msg;
+          return new Response(JSON.stringify({ error: safeError }), {
             status,
-            headers: { "content-type": "application/json" },
+            headers: { "content-type": "application/json", "cache-control": "no-store" },
           });
         }
       },

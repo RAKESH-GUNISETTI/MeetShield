@@ -1,15 +1,26 @@
 // @vitest-environment node
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import {
+  buildPgPoolConfig,
   getPoolDiagnostics,
+  isLocalhostDatabaseUrl,
+  isPooledDatabaseUrl,
   isServerlessRuntime,
+  resolvePgSslMode,
   type DbClientLike,
   type DbPoolLike,
 } from "../../server/db/pool";
 import { applyMigrations } from "../../server/db/migrator";
-import { runBoundedJobSweep } from "../../server/jobs/job-queue";
+import {
+  enqueueBackgroundJob,
+  processNextBackgroundJob,
+  runBoundedJobSweep,
+} from "../../server/jobs/job-queue";
+import { resetCachedAuth, getMeetShieldAuth } from "../../server/auth/auth";
 import {
   getEmailTransport,
   getMemoryEmailOutbox,
@@ -18,14 +29,21 @@ import {
 
 const ORIG_ENV = {
   VERCEL: process.env["VERCEL"],
+  VERCEL_ENV: process.env["VERCEL_ENV"],
+  NODE_ENV: process.env["NODE_ENV"],
+  DATABASE_URL: process.env["DATABASE_URL"],
+  BETTER_AUTH_URL: process.env["BETTER_AUTH_URL"],
+  BETTER_AUTH_SECRET: process.env["BETTER_AUTH_SECRET"],
   PG_POOL_MAX: process.env["PG_POOL_MAX"],
   PG_IDLE_TIMEOUT_MS: process.env["PG_IDLE_TIMEOUT_MS"],
   PG_STATEMENT_TIMEOUT_MS: process.env["PG_STATEMENT_TIMEOUT_MS"],
   PGSSLMODE: process.env["PGSSLMODE"],
+  PGSSLROOTCERT: process.env["PGSSLROOTCERT"],
   MEETSHIELD_EMAIL_TRANSPORT: process.env["MEETSHIELD_EMAIL_TRANSPORT"],
   MEETSHIELD_EMAIL_FROM: process.env["MEETSHIELD_EMAIL_FROM"],
   MEETSHIELD_EMAIL_FROM_NAME: process.env["MEETSHIELD_EMAIL_FROM_NAME"],
   MEETSHIELD_CRON_SECRET: process.env["MEETSHIELD_CRON_SECRET"],
+  CRON_SECRET: process.env["CRON_SECRET"],
 };
 
 function restoreEnv() {
@@ -88,6 +106,7 @@ afterAll(async () => {
 
 afterEach(() => {
   restoreEnv();
+  resetCachedAuth();
   resetMemoryEmailOutbox();
 });
 
@@ -187,5 +206,100 @@ describe("Vercel serverless compatibility & PostgreSQL defaults", () => {
     });
     expect(getMemoryEmailOutbox()).toHaveLength(1);
     expect(getMemoryEmailOutbox()[0]?.from).toBe("security@meetshield.example.test");
+  });
+
+  it("handles Neon pooled URLs, strict production TLS defaults, and PGSSLROOTCERT safely", () => {
+    const neonPooled =
+      "postgresql://meetshield_app:pw@ep-demo-pooler.us-east-1.aws.neon.tech/neondb?sslmode=verify-full";
+    const neonDirect =
+      "postgresql://neondb_owner:pw@ep-demo.us-east-1.aws.neon.tech/neondb?sslmode=require";
+    const localUrl = "postgresql://meetshield_app:pw@127.0.0.1:5432/meetshield";
+
+    expect(isLocalhostDatabaseUrl(localUrl)).toBe(true);
+    expect(isLocalhostDatabaseUrl(neonPooled)).toBe(false);
+    expect(isPooledDatabaseUrl(neonPooled)).toBe(true);
+    expect(isPooledDatabaseUrl(neonDirect)).toBe(false);
+
+    // Remote production URL defaults to verify-full when PGSSLMODE and ?sslmode are absent.
+    delete process.env["PGSSLMODE"];
+    delete process.env["PGSSLROOTCERT"];
+    process.env["NODE_ENV"] = "production";
+    expect(resolvePgSslMode("postgresql://app:pw@db.example.com:5432/meetshield")).toBe(
+      "verify-full",
+    );
+    expect(resolvePgSslMode(localUrl)).toBe("disable");
+
+    // Pooled Neon endpoint uses client-side query_timeout instead of startup statement_timeout
+    // and strips duplicate sslmode query param after building explicit ssl config.
+    process.env["PGSSLROOTCERT"] = "-----BEGIN CERTIFICATE-----\\nTEST\\n-----END CERTIFICATE-----";
+    const pooledCfg = buildPgPoolConfig(neonPooled);
+    expect(pooledCfg.query_timeout).toBe(15_000);
+    expect(pooledCfg.statement_timeout).toBeUndefined();
+    expect(pooledCfg.connectionString).not.toContain("sslmode=");
+    expect(pooledCfg.ssl).toMatchObject({
+      rejectUnauthorized: true,
+      ca: "-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----",
+    });
+
+    const directCfg = buildPgPoolConfig(neonDirect);
+    expect(directCfg.statement_timeout).toBe(15_000);
+    expect(directCfg.query_timeout).toBeUndefined();
+    expect(directCfg.ssl).toMatchObject({ rejectUnauthorized: false });
+  });
+
+  it("skips local-disk backup.orchestrate jobs inside serverless runtimes", async () => {
+    process.env["VERCEL"] = "1";
+    const enq = await enqueueBackgroundJob(
+      {
+        jobType: "backup.orchestrate",
+        idempotencyKey: "serverless-backup-skip-test",
+      },
+      pool,
+    );
+    const step = await processNextBackgroundJob({ pool });
+    expect(step.processed).toBe(true);
+    expect(step.jobId).toBe(enq.id);
+    expect(step.finalStatus).toBe("SKIPPED");
+  });
+
+  it("accepts Vercel native CRON_SECRET fallback on /api/cron/jobs and enforces HTTPS BETTER_AUTH_URL in Vercel prod", async () => {
+    const { Route: CronRoute } = await import("../routes/api.cron.jobs");
+    const handlers = CronRoute.options.server?.handlers as
+      { POST?: (ctx: { request: Request }) => Promise<Response> } | undefined;
+    delete process.env["MEETSHIELD_CRON_SECRET"];
+    process.env["CRON_SECRET"] = "vercel-native-cron-secret-test-value";
+
+    const wrong = await handlers!.POST!({
+      request: new Request("http://127.0.0.1:3000/api/cron/jobs", {
+        method: "POST",
+        headers: { authorization: "Bearer nope" },
+      }),
+    });
+    expect(wrong.status).toBe(401);
+
+    process.env["VERCEL_ENV"] = "production";
+    process.env["BETTER_AUTH_SECRET"] = "a-very-long-test-secret-with-at-least-32-chars";
+    delete process.env["BETTER_AUTH_URL"];
+    expect(() => getMeetShieldAuth(pool)).toThrow(/BETTER_AUTH_URL/i);
+
+    process.env["BETTER_AUTH_URL"] = "http://localhost:8080";
+    expect(() => getMeetShieldAuth(pool)).toThrow(/non-localhost HTTPS/i);
+
+    process.env["BETTER_AUTH_URL"] = "https://meetshield.example.vercel.app";
+    expect(() => getMeetShieldAuth(pool)).not.toThrow();
+  });
+
+  it("ships a valid Hobby-compatible vercel.json targeting /api/cron/jobs and static WASM/model headers", () => {
+    const raw = readFileSync(path.resolve(process.cwd(), "vercel.json"), "utf8");
+    const parsed = JSON.parse(raw) as {
+      buildCommand?: string;
+      installCommand?: string;
+      crons?: Array<{ path: string; schedule: string }>;
+      headers?: Array<{ source: string }>;
+    };
+    expect(parsed.buildCommand).toBe("NITRO_PRESET=vercel npm run build:postgres");
+    expect(parsed.installCommand).toBe("npm ci");
+    expect(parsed.crons).toEqual([{ path: "/api/cron/jobs", schedule: "0 3 * * *" }]);
+    expect(parsed.headers?.length).toBeGreaterThanOrEqual(4);
   });
 });

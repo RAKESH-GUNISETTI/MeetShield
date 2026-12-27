@@ -2209,6 +2209,9 @@ test.describe("browser workflows with PostgreSQL and Better Auth", () => {
         "base64",
       ),
     });
+    // Wait until async file inspection and Image.onload finish mounting the crop controls
+    // before sending arrow keys (otherwise ArrowRight fires while imageEl is still null).
+    await expect(avatarDialog.locator("#avatar-crop-position")).toBeVisible();
     await expect(avatarDialog.getByRole("group", { name: "Avatar crop position" })).toBeFocused();
     await page.keyboard.press("ArrowRight");
     await expect(avatarDialog.locator("#avatar-crop-position")).toContainText(

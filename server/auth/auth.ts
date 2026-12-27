@@ -34,11 +34,34 @@ function resolveAuthSecret(): string {
 }
 
 function resolveBaseUrl(): string {
-  return (
-    process.env["BETTER_AUTH_URL"]?.trim() ||
-    process.env["APP_ORIGIN"]?.trim() ||
-    "http://127.0.0.1:3000"
-  );
+  const configured =
+    process.env["BETTER_AUTH_URL"]?.trim() || process.env["APP_ORIGIN"]?.trim() || "";
+  if (process.env["VERCEL_ENV"] === "production") {
+    if (!configured) {
+      throw new Error(
+        "BETTER_AUTH_URL must be explicitly set to your public HTTPS origin in Vercel Production.",
+      );
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(configured);
+    } catch {
+      throw new Error("BETTER_AUTH_URL must be a valid HTTPS URL in Vercel Production.");
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (
+      parsed.protocol !== "https:" ||
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "::1"
+    ) {
+      throw new Error(
+        "BETTER_AUTH_URL must use a non-localhost HTTPS origin in Vercel Production.",
+      );
+    }
+    return configured.replace(/\/+$/, "");
+  }
+  return (configured || "http://127.0.0.1:3000").replace(/\/+$/, "");
 }
 
 function resolveTrustedOrigins(): string[] {

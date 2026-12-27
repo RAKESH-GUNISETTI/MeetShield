@@ -1,24 +1,21 @@
 import { Pool } from "pg";
 import { applyMigrations, loadSqlMigrations } from "../db/migrator";
-import { getDatabaseConnectionString, getPoolDiagnostics } from "../db/pool";
+import { buildPgPoolConfig, getDatabaseConnectionString, isPooledDatabaseUrl } from "../db/pool";
 
 function createMigrationPool(): Pool {
   const connectionString = getDatabaseConnectionString("admin");
-  const diag = getPoolDiagnostics();
-  const caCert = process.env["PGSSLROOTCERT"]?.trim();
-  return new Pool({
-    connectionString,
-    max: 2,
-    connectionTimeoutMillis: 10_000,
-    statement_timeout: diag.statementTimeoutMs,
-    ssl:
-      diag.sslMode === "require" || diag.sslMode === "verify-full"
-        ? {
-            rejectUnauthorized: diag.sslMode === "verify-full",
-            ...(caCert && caCert.includes("BEGIN CERTIFICATE") ? { ca: caCert } : {}),
-          }
-        : undefined,
-  });
+  if (isPooledDatabaseUrl(connectionString)) {
+    console.warn(
+      "[MeetShield migrate] Warning: migration URL appears to use a pooled PgBouncer endpoint. Prefer a direct (non-pooled) connection string in MEETSHIELD_MIGRATION_DATABASE_URL for DDL migrations.",
+    );
+  }
+  return new Pool(
+    buildPgPoolConfig(connectionString, {
+      max: 2,
+      connectionTimeoutMs: 10_000,
+      allowExitOnIdle: true,
+    }),
+  );
 }
 
 async function main() {

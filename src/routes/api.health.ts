@@ -38,20 +38,35 @@ export const Route = createFileRoute("/api/health")({
               backgroundWorkerMode: poolDiag.serverlessMode
                 ? "bounded_cron_sweep"
                 : "daemon_or_cron",
-              cronEndpointConfigured: Boolean(process.env["MEETSHIELD_CRON_SECRET"]?.trim()),
+              cronEndpointConfigured: Boolean(
+                process.env["MEETSHIELD_CRON_SECRET"]?.trim() || process.env["CRON_SECRET"]?.trim(),
+              ),
               retentionDeletionEnabled:
                 process.env["MEETSHIELD_ENABLE_RETENTION_DELETION"] === "true",
             }),
-            { status: 200, headers: { "content-type": "application/json" } },
+            {
+              status: 200,
+              headers: { "content-type": "application/json", "cache-control": "no-store" },
+            },
           );
         } catch (error) {
+          console.error("[MeetShield health check failed]", error);
+          const safeError =
+            process.env["NODE_ENV"] === "production"
+              ? "Database health check failed."
+              : error instanceof Error
+                ? error.message
+                : "Health check failed.";
           return new Response(
             JSON.stringify({
               ok: false,
               backend: "postgres",
-              error: error instanceof Error ? error.message : "Health check failed.",
+              error: safeError,
             }),
-            { status: 503, headers: { "content-type": "application/json" } },
+            {
+              status: 503,
+              headers: { "content-type": "application/json", "cache-control": "no-store" },
+            },
           );
         }
       },

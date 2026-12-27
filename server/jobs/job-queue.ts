@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { getDatabasePool, withSystemTransaction, type DbPoolLike } from "../db/pool";
+import {
+  getDatabasePool,
+  isServerlessRuntime,
+  withSystemTransaction,
+  type DbPoolLike,
+} from "../db/pool";
 import { getPrivateStorageAdapter, type StorageAdapter } from "../storage/private-storage";
 import { appendAuditEvent } from "../repositories/audit.repository";
 import { createMeetShieldBackup, defaultBackupRoot } from "../backup/backup-manager";
@@ -505,27 +510,35 @@ export async function processNextBackgroundJob(
         orphanSample: orphanKeys.slice(0, 20),
       };
     } else if (job.job_type === "backup.orchestrate") {
-      const passphrase = process.env["MEETSHIELD_BACKUP_PASSPHRASE"]?.trim() ?? "";
-      if (passphrase.length < 12) {
+      if (isServerlessRuntime()) {
         finalStatus = "SKIPPED";
         resultPayload = {
           skippedReason:
-            "MEETSHIELD_BACKUP_PASSPHRASE (12+ chars) is not configured; automated encrypted backups remain paused.",
+            "Encrypted local-disk backups are disabled in serverless runtimes. Run npm run backup:create on an external persistent host.",
         };
       } else {
-        const manifest = await createMeetShieldBackup({
-          pool,
-          storage,
-          backupRoot: defaultBackupRoot(),
-          passphrase,
-        });
-        resultPayload = {
-          backupId: manifest.backupId,
-          encrypted: manifest.encrypted,
-          archiveSha256: manifest.archiveSha256,
-          tableCounts: manifest.tableCounts,
-          storageFileCount: manifest.storageFileCount,
-        };
+        const passphrase = process.env["MEETSHIELD_BACKUP_PASSPHRASE"]?.trim() ?? "";
+        if (passphrase.length < 12) {
+          finalStatus = "SKIPPED";
+          resultPayload = {
+            skippedReason:
+              "MEETSHIELD_BACKUP_PASSPHRASE (12+ chars) is not configured; automated encrypted backups remain paused.",
+          };
+        } else {
+          const manifest = await createMeetShieldBackup({
+            pool,
+            storage,
+            backupRoot: defaultBackupRoot(),
+            passphrase,
+          });
+          resultPayload = {
+            backupId: manifest.backupId,
+            encrypted: manifest.encrypted,
+            archiveSha256: manifest.archiveSha256,
+            tableCounts: manifest.tableCounts,
+            storageFileCount: manifest.storageFileCount,
+          };
+        }
       }
     }
 

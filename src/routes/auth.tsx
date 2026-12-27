@@ -412,6 +412,7 @@ function AuthPage() {
                   {!isSignup && (
                     <Link
                       to="/forgot-password"
+                      search={email.trim() ? { email: email.trim() } : {}}
                       className="text-sm font-medium text-[var(--auth-link)] hover:underline"
                     >
                       {text("Forgot Password")}

@@ -6,12 +6,17 @@ import { ArrowLeft, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { authUserQueryOptions } from "@/lib/auth-profile";
 import { backendCapabilitiesQueryOptions } from "@/lib/backend-mode";
 import { PublicLanguageToggle } from "@/components/PublicLanguageToggle";
 import { usePublicLanguage } from "@/hooks/use-public-language";
 import { workspaceText, type WorkspaceCopyKey } from "@/lib/workspace-copy";
 
 export const Route = createFileRoute("/forgot-password")({
+  validateSearch: (search: Record<string, unknown>): { email?: string } => {
+    const raw = typeof search["email"] === "string" ? search["email"].trim() : "";
+    return raw ? { email: raw } : {};
+  },
   head: () => ({
     meta: [
       { title: "Forgot Password | MeetShield" },
@@ -29,7 +34,9 @@ export const Route = createFileRoute("/forgot-password")({
 });
 
 function ForgotPasswordPage() {
-  const [email, setEmail] = useState("");
+  const search = Route.useSearch();
+  const { data: signedInUser } = useQuery(authUserQueryOptions());
+  const [email, setEmail] = useState(search.email ?? "");
   const [sent, setSent] = useState(false);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
@@ -37,6 +44,12 @@ function ForgotPasswordPage() {
   const { data: capabilities } = useQuery(backendCapabilitiesQueryOptions());
   const emailConfigured = capabilities?.emailRecoveryConfigured === true;
   const text = (key: WorkspaceCopyKey) => workspaceText(language, key);
+
+  useEffect(() => {
+    if (!email && signedInUser?.email) {
+      setEmail(signedInUser.email);
+    }
+  }, [email, signedInUser?.email]);
 
   useEffect(() => {
     document.title = `${workspaceText(language, "Reset Password")} | MeetShield`;
@@ -122,10 +135,15 @@ function ForgotPasswordPage() {
         )}
         {sent ? (
           <div
-            className="mt-6 rounded-md border border-primary/35 bg-primary/10 p-4 text-sm"
+            className="mt-6 space-y-2 rounded-md border border-primary/35 bg-primary/10 p-4 text-sm"
             role="status"
           >
-            {text("If the address is registered, a recovery link is on its way.")}
+            <p>{text("If the address is registered, a recovery link is on its way.")}</p>
+            <p className="text-xs leading-5 text-muted-foreground">
+              {language === "es"
+                ? "Las cuentas creadas exclusivamente con Google OAuth no tienen contraseña local; usa Continuar con Google en la pantalla de inicio de sesión."
+                : "Note: Accounts created exclusively with Google OAuth do not have a local password — use Continue with Google on the sign-in screen instead."}
+            </p>
           </div>
         ) : (
           <form className="mt-6 space-y-4" onSubmit={(event) => void handleSubmit(event)}>
@@ -135,12 +153,18 @@ function ForgotPasswordPage() {
                 id="recovery-email"
                 type="email"
                 autoComplete="email"
+                placeholder="name@organization.com"
                 required
                 disabled={!emailConfigured}
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
               />
             </div>
+            <p className="text-xs leading-5 text-muted-foreground">
+              {language === "es"
+                ? "Si te registraste solo con Google, inicia sesión con Google en lugar de restablecer la contraseña."
+                : "If you signed up exclusively with Google, use Continue with Google on the sign-in page instead of resetting a password."}
+            </p>
             <Button className="h-11 w-full" type="submit" disabled={working || !emailConfigured}>
               {working && <LoaderCircle className="animate-spin" aria-hidden="true" />}
               {text("Send recovery link")}

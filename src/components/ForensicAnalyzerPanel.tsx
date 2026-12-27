@@ -65,6 +65,18 @@ const STAGE_LABEL_KEYS: Record<ForensicProgressStage, WorkspaceCopyKey> = {
   FINALIZING: "Finalizing an inconclusive, explainable report...",
 };
 
+const STAGE_ORDER: readonly ForensicProgressStage[] = [
+  "INSPECTING_FILE",
+  "CHECKING_MEDIA_LIMITS",
+  "DECODING_MEDIA",
+  "QUALITY_ASSESSMENT",
+  "FACE_QUALITY_ASSESSMENT",
+  "EVIDENCE_MAPPING",
+  "RPPG_ACQUISITION",
+  "RPPG_PROCESSING",
+  "FINALIZING",
+];
+
 export function ForensicAnalyzerPanel({
   savedReport,
   savedEvidenceSummary = null,
@@ -105,6 +117,8 @@ export function ForensicAnalyzerPanel({
   );
   const [stage, setStage] = useState<ForensicProgressStage>("INSPECTING_FILE");
   const [progress, setProgress] = useState(0);
+  const [displayStage, setDisplayStage] = useState<ForensicProgressStage>("INSPECTING_FILE");
+  const [displayProgress, setDisplayProgress] = useState(0);
   const [error, setError] = useState("");
   const [previewError, setPreviewError] = useState(false);
   const [faceSampling, setFaceSampling] = useState<FaceSamplingResult | null>(null);
@@ -152,6 +166,54 @@ export function ForensicAnalyzerPanel({
     };
   }, [previewUrl]);
 
+  // Visual-only pacing so fast internal transitions still render smoothly
+  // without ever slowing down or delaying the underlying forensic engine.
+  useEffect(() => {
+    if (!running) {
+      setDisplayProgress(0);
+      setDisplayStage("INSPECTING_FILE");
+      return;
+    }
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reducedMotion) {
+      setDisplayProgress(progress);
+      setDisplayStage(stage);
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      setDisplayProgress((current) => {
+        if (current >= progress) return current;
+        const gap = progress - current;
+        const step = gap > 20 ? 1.5 : 1;
+        return Math.min(progress, Number((current + step).toFixed(1)));
+      });
+    }, 45);
+
+    return () => window.clearInterval(timer);
+  }, [progress, running, stage]);
+
+  useEffect(() => {
+    if (!running) return;
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reducedMotion) {
+      setDisplayStage(stage);
+      return;
+    }
+    const currentIndex = STAGE_ORDER.indexOf(displayStage);
+    const targetIndex = STAGE_ORDER.indexOf(stage);
+    if (targetIndex <= currentIndex) return;
+    const timer = window.setTimeout(() => {
+      const nextStage = STAGE_ORDER[Math.min(currentIndex + 1, targetIndex)];
+      if (nextStage) setDisplayStage(nextStage);
+    }, 550);
+    return () => window.clearTimeout(timer);
+  }, [displayStage, running, stage]);
+
   async function executeScan(file: File) {
     if (!canAnalyze) {
       toast.error(text("Your role does not allow running forensic analysis."));
@@ -183,7 +245,9 @@ export function ForensicAnalyzerPanel({
     });
     setRunning(true);
     setStage("INSPECTING_FILE");
+    setDisplayStage("INSPECTING_FILE");
     setProgress(5);
+    setDisplayProgress(5);
     void loadEvidenceReviewPanel();
 
     let latestFaceSampling: FaceSamplingResult | null = null;
@@ -501,14 +565,22 @@ export function ForensicAnalyzerPanel({
 
           {running && (
             <div className="mt-5 space-y-3 rounded-xl border border-primary/25 bg-card p-3 sm:p-4">
-              <StageLoader stage={stage} labelOverride={text(STAGE_LABEL_KEYS[stage])} />
+              <StageLoader
+                stage={displayStage}
+                labelOverride={text(STAGE_LABEL_KEYS[displayStage])}
+              />
               <div className="flex items-center justify-between gap-3 px-1 text-xs">
                 <span className="font-medium text-muted-foreground">
                   {language === "es" ? "Análisis local en navegador" : "Browser-local analysis"}
                 </span>
-                <span className="font-mono text-primary tabular-nums">{progress}%</span>
+                <span className="font-mono text-primary tabular-nums">
+                  {Math.round(displayProgress)}%
+                </span>
               </div>
-              <Progress value={progress} aria-label={text("Forensic analysis progress")} />
+              <Progress
+                value={Math.round(displayProgress)}
+                aria-label={text("Forensic analysis progress")}
+              />
               <div className="flex justify-end">
                 <Button type="button" size="sm" variant="outline" onClick={clearSelection}>
                   {text("Cancel analysis")}

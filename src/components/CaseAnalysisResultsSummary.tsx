@@ -209,8 +209,8 @@ export function CaseAnalysisResultsSummary({
           </div>
           <p className="text-[11px] leading-5 text-muted-foreground">
             {language === "es"
-              ? "Las puntuaciones son señales experimentales no calibradas ejecutadas localmente. La ausencia de indicadores detectados no demuestra autenticidad; el dictamen general sigue siendo INCONCLUSIVE."
-              : "Scores are uncalibrated experimental browser-local signals. Absence of detected indicators does not prove authenticity; the overall case disposition remains INCONCLUSIVE."}
+              ? "Las puntuaciones son señales experimentales no calibradas ejecutadas localmente. El modelo visual INT8 ViT está entrenado principalmente en imágenes generadas por IA (no en vídeos con intercambio facial) y puede arrojar valores muy bajos en deepfakes de intercambio facial; la ausencia de indicadores detectados no demuestra autenticidad y el dictamen general sigue siendo INCONCLUSIVE."
+              : "Scores are uncalibrated experimental browser-local signals. The bundled INT8 ViT model is trained primarily on general AI-generated imagery (not face-swap deepfakes) and can score near 0.00 on face-swap videos; absence of detected indicators does not prove authenticity, and the overall case disposition remains INCONCLUSIVE."}
           </p>
         </div>
       )}

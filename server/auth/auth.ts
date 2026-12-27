@@ -130,20 +130,28 @@ export function createMeetShieldAuth(pool: DbPoolLike = getDatabasePool()) {
       ...(emailTransport.isConfigured
         ? {
             sendResetPassword: async ({ user, url }) => {
-              await emailTransport.send({
-                to: user.email,
-                subject: "MeetShield — Password reset request",
-                category: "password_reset",
-                text: [
-                  `Hello ${user.name || "Investigator"},`,
-                  "",
-                  "A password reset was requested for your MeetShield account.",
-                  "This link expires in 30 minutes and can only be used once:",
-                  url,
-                  "",
-                  "If you did not request this reset, you can safely ignore this message.",
-                ].join("\n"),
-              });
+              try {
+                await emailTransport.send({
+                  to: user.email,
+                  subject: "MeetShield — Password reset request",
+                  category: "password_reset",
+                  text: [
+                    `Hello ${user.name || "Investigator"},`,
+                    "",
+                    "A password reset was requested for your MeetShield account.",
+                    "This link expires in 30 minutes and can only be used once:",
+                    url,
+                    "",
+                    "If you did not request this reset, you can safely ignore this message.",
+                  ].join("\n"),
+                });
+              } catch (err) {
+                console.error(
+                  "[MeetShield SMTP password-reset delivery failed]",
+                  err instanceof Error ? err.message : "Unknown delivery error",
+                );
+                throw err;
+              }
             },
           }
         : {}),

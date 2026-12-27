@@ -2,6 +2,7 @@
 
 Privacy-first, browser-local deepfake screening and case-evidence console backed exclusively by **PostgreSQL** and **Better Auth**.
 
+- **Repository:** <https://github.com/RAKESH-GUNISETTI/MeetShield>
 - **Product & architecture specs:** [MeetShield_PRD_v1.docx](MeetShield_PRD_v1.docx) and [MeetShield_MVP_Implementation_Blueprint_v1.docx](MeetShield_MVP_Implementation_Blueprint_v1.docx)
 - **Research & dataset workflow:** [research/README.md](research/README.md)
 - **Agent engineering rules:** [AGENTS.md](AGENTS.md)
@@ -46,7 +47,11 @@ Copy `.env.example` to `.env.local` (gitignored) and set:
 - Optional `PGSSLMODE` (`verify-full` / `require`) and `PGSSLROOTCERT` for TLS-enabled remote PostgreSQL
 - `BETTER_AUTH_SECRET` (32+ random characters) and `BETTER_AUTH_URL` (`http://localhost:8080`)
 - Optional `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (callback URI: `http://localhost:8080/api/auth/callback/google`)
-- Optional `MEETSHIELD_EMAIL_TRANSPORT` (`none` default; supports `smtp` using `MEETSHIELD_SMTP_HOST`/`MEETSHIELD_SMTP_PORT`/`MEETSHIELD_SMTP_USER`/`MEETSHIELD_SMTP_PASS`, or `webhook`)
+- Optional SMTP password recovery (keep credentials strictly in gitignored `.env.local`):
+  - `MEETSHIELD_EMAIL_TRANSPORT=smtp` (`none` default; also supports `webhook`)
+  - `MEETSHIELD_SMTP_HOST`, `MEETSHIELD_SMTP_PORT` (`465` implicit TLS or `587` STARTTLS), `MEETSHIELD_SMTP_SECURE` (`true` for port `465`)
+  - `MEETSHIELD_SMTP_USER`, `MEETSHIELD_SMTP_PASS`
+  - `MEETSHIELD_EMAIL_FROM`, `MEETSHIELD_EMAIL_FROM_NAME`
 - Optional `MEETSHIELD_CRON_SECRET` for `/api/cron/jobs`
 
 > **Security note:** The repository currently tracks a legacy `.env` file containing old Supabase placeholder keys (`SUPABASE_*` / `VITE_SUPABASE_*`). These are no longer used by the runtime; keep real secrets exclusively in gitignored `.env.local`.
@@ -101,4 +106,7 @@ Automated Playwright checks verify keyboard navigation, landmarks, heading hiera
 
 ## Isolated ML Pipeline (`ml_pipeline/`)
 
-Future face-swap fine-tuning and ground-truth audio evaluation tooling lives in [`ml_pipeline/`](ml_pipeline/README.md), strictly isolated from `package.json`, the web runtime, and read-only `public/models/`. Run its lightweight mock test suite with `python -m unittest discover -s ml_pipeline/tests -v`. FaceForensics++ acquisition, ASVspoof acquisition, real model fine-tuning, weight updates, and dataset-based threshold calibration remain explicitly deferred.
+Future face-swap fine-tuning and ground-truth audio evaluation tooling lives in [`ml_pipeline/`](ml_pipeline/README.md), strictly isolated from `package.json`, the web runtime, and read-only `public/models/`. Run its lightweight mock test suite with `python -m unittest discover -s ml_pipeline/tests -v`.
+
+- **Dataset suitability note:** Supplied `LA.zip` is **ASVspoof 2019 Logical Access (LA)** — FLAC audio only (`16 kHz`, mono, zero video streams, zero AV-sync labels). It legitimately supports read-only `aasist.onnx` audio spoof evaluation on `LA_eval` (never `LA_train`), **not** AV-sync or lip-sync validation.
+- FaceForensics++ acquisition, real AV-sync dataset acquisition, face-model fine-tuning, weight updates, and dataset-based threshold calibration remain explicitly deferred.

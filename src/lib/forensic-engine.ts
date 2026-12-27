@@ -42,7 +42,15 @@ import {
 import { createSynchronizationEvidenceBundle } from "@/lib/forensic/source-clock-evidence-adapter";
 import { acquireRppgObservations } from "@/lib/forensic/rppg-acquisition";
 import { createRppgEvidenceBundle } from "@/lib/forensic/rppg-evidence-adapter";
-import type { RppgAcquisitionResult } from "@/lib/forensic/rppg-observation";
+import {
+  aggregateRppgObservations,
+  RPPG_ACQUISITION_CONFIG_VERSION,
+  RPPG_ACQUISITION_ENGINE_VERSION,
+  RPPG_TARGET_RATE_HZ,
+  RppgAcquisitionResultSchema,
+  type RppgAcquisitionResult,
+} from "@/lib/forensic/rppg-observation";
+import { createUnassessedRppgSpatialStability } from "@/lib/forensic/rppg-spatial-stability";
 import { processRppgObservations } from "@/lib/forensic/rppg-processing";
 import type { RppgProcessingResult } from "@/lib/forensic/rppg-processing";
 import { createRppgProcessingEvidenceBundle } from "@/lib/forensic/rppg-processing-evidence-adapter";
@@ -619,7 +627,20 @@ async function sampleVideoFramesWithSoftwareDecoder(
       timestamps,
       faceObservations,
       faceProcessorStatus: faceSampler?.getStatus() ?? "UNAVAILABLE",
-      rppgAcquisition: null,
+      rppgAcquisition: RppgAcquisitionResultSchema.parse({
+        engineVersion: RPPG_ACQUISITION_ENGINE_VERSION,
+        configVersion: RPPG_ACQUISITION_CONFIG_VERSION,
+        processorStatus: "UNAVAILABLE",
+        targetRateHz: RPPG_TARGET_RATE_HZ,
+        observations: [],
+        quality: aggregateRppgObservations([], "UNAVAILABLE"),
+        spatialStability: createUnassessedRppgSpatialStability("PROCESSING_UNAVAILABLE", 0, [
+          "Experimental rPPG acquisition requires native browser HTMLVideoElement seeking; this video used the libav.js software decoder fallback.",
+        ]),
+        limitations: [
+          "Experimental rPPG optical frame acquisition requires native browser HTMLVideoElement seeking; this video used the libav.js software decoder fallback (e.g., MPEG-4 Part 2 / mp4v). Face landmark sampling completed separately.",
+        ],
+      }),
       visualScreeningTensor,
       visualScreeningSamples,
       decoderUsed: "LIBAV_WASM_SOFTWARE",
@@ -1163,8 +1184,8 @@ async function decodeAudioMetrics(file: File, signal?: AbortSignal): Promise<Aud
     if (isAbortError(error)) throw error;
     const reason =
       error instanceof Error
-        ? `Audio stream could not be decoded: ${error.message}`
-        : "Audio stream could not be decoded.";
+        ? `No decodable audio stream found (the file may be video-only or use an unsupported audio codec). Browser detail: ${error.message}`
+        : "No decodable audio stream found (the file may be video-only or use an unsupported audio codec).";
     return unavailableAudio(reason, "DECODE_FAILED");
   } finally {
     if (
@@ -1424,6 +1445,12 @@ export async function runBrowserForensicAnalysis(
       processorStatus: videoMetrics.rppgAcquisition?.processorStatus ?? "UNAVAILABLE",
       ...(videoMetrics.rppgAcquisition
         ? { spatialStability: videoMetrics.rppgAcquisition.spatialStability }
+        : {}),
+      ...(videoMetrics.decoderUsed === "LIBAV_WASM_SOFTWARE"
+        ? {
+            unavailableReason:
+              "Experimental rPPG processing requires native browser HTMLVideoElement frame seeking; this clip used the libav.js software decoder fallback (e.g., MPEG-4 Part 2 / mp4v).",
+          }
         : {}),
       cancelled: signal?.aborted,
     });

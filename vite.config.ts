@@ -138,17 +138,23 @@ export default defineConfig(({ command }) => {
       host: "127.0.0.1",
       port: 8080,
       warmup: {
-        // Prime the route graph before the first browser navigation. Cold client
-        // transforms otherwise delay React hydration behind the startup splash.
-        clientFiles: ["./src/routes/**/*.tsx"],
+        // Prime only the critical entry routes at boot so cold startup stays fast
+        // without blocking requests while compiling lazy panels.
+        clientFiles: ["./src/routes/__root.tsx", "./src/routes/index.tsx"],
       },
       watch: {
         ignored: [
+          "**/datasets/**",
+          "**/research/**",
+          "**/ml_pipeline/**",
           "**/test-results/**",
           "**/playwright-report/**",
           "**/.output/**",
           "**/.nitro/**",
+          "**/.vercel/**",
+          "**/.tanstack/**",
           "**/.wrangler/**",
+          "**/dist/**",
         ],
       },
     },

@@ -349,6 +349,7 @@ export function processRppgObservations(params: {
   observations: readonly RppgChannelObservation[];
   processorStatus?: "AVAILABLE" | "UNAVAILABLE" | "FAILED" | "CANCELLED";
   spatialStability?: RppgSpatialStability;
+  unavailableReason?: string | undefined;
   cancelled?: boolean | undefined;
 }): RppgProcessingResult {
   const processorStatus = params.processorStatus ?? "AVAILABLE";
@@ -359,7 +360,7 @@ export function processRppgObservations(params: {
   }
   if (processorStatus === "UNAVAILABLE") {
     return makeUnavailable("PROCESSING_UNAVAILABLE", params.observations, [
-      "The acquisition processor was unavailable.",
+      params.unavailableReason ?? "The acquisition processor was unavailable.",
     ]);
   }
   if (processorStatus === "FAILED") {

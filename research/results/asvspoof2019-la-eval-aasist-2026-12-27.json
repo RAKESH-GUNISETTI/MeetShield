@@ -1,0 +1,171 @@
+{
+  "schemaVersion": "meetshield-asvspoof2019-la-eval-v1",
+  "evaluatedAtIso": "2026-12-27T03:59:41.642Z",
+  "dataset": {
+    "name": "ASVspoof 2019 Logical Access (LA) — eval partition (stratified subset)",
+    "sourceArchive": "C:\\Users\\rakes\\Downloads\\LA.zip",
+    "license": "Open Data Commons Attribution License (ODC-By)",
+    "avSyncSuitable": false,
+    "avSyncSuitabilityReason": "Archive contains FLAC audio only (.flac + .txt); zero video streams and zero AV-sync/offset annotations.",
+    "seed": 20261227,
+    "nSamples": 260,
+    "nBonafide": 130,
+    "nSpoof": 130,
+    "trainSpeakerOverlap": 0,
+    "unseenAttacks": [
+      "A07",
+      "A08",
+      "A09",
+      "A10",
+      "A11",
+      "A12",
+      "A13",
+      "A14",
+      "A15",
+      "A16",
+      "A17",
+      "A18",
+      "A19"
+    ]
+  },
+  "model": {
+    "modelId": "aasist-asvspoof2019-la",
+    "path": "public/models/aasist.onnx",
+    "sha256": "130e536266b7c537f9a13029e1612a9f392fd1cc827783683b6d1c062a3db5e1",
+    "readOnly": true,
+    "runtime": "onnxruntime-web/wasm (numThreads=1, CPU)",
+    "initMs": 1341.1
+  },
+  "metricsAt05": {
+    "threshold": 0.5,
+    "confusionMatrix": {
+      "tp": 118,
+      "tn": 130,
+      "fp": 0,
+      "fn": 12
+    },
+    "accuracy": 0.9538,
+    "precision": 1,
+    "recall": 0.9077,
+    "f1": 0.9516,
+    "falsePositiveRate": 0,
+    "falseNegativeRate": 0.0923,
+    "rocAuc": 0.9993,
+    "prAuc": 0.9993,
+    "eer": 0.0077,
+    "eerThreshold": 0.004
+  },
+  "metricsAt065": {
+    "threshold": 0.65,
+    "confusionMatrix": {
+      "tp": 116,
+      "tn": 130,
+      "fp": 0,
+      "fn": 14
+    },
+    "accuracy": 0.9462,
+    "precision": 1,
+    "recall": 0.8923,
+    "f1": 0.9431,
+    "falsePositiveRate": 0,
+    "falseNegativeRate": 0.1077,
+    "rocAuc": 0.9993,
+    "prAuc": 0.9993,
+    "eer": 0.0077,
+    "eerThreshold": 0.004
+  },
+  "minTdcf": {
+    "status": "NOT_COMPUTED",
+    "value": null,
+    "reason": "Official ASVspoof2019.LA.asv.eval.gi.trl.scores.txt (102,579 rows) lacks utterance IDs per line and aligns against full 71,237-utterance CM eval scoring; subset-only min t-DCF cannot be computed reliably."
+  },
+  "perAttack": {
+    "A07": {
+      "n": 10,
+      "detectedAt05": 9,
+      "detectedAt065": 8,
+      "meanScore": 0.8404
+    },
+    "A08": {
+      "n": 10,
+      "detectedAt05": 10,
+      "detectedAt065": 10,
+      "meanScore": 0.9999
+    },
+    "A09": {
+      "n": 10,
+      "detectedAt05": 10,
+      "detectedAt065": 10,
+      "meanScore": 1
+    },
+    "A10": {
+      "n": 10,
+      "detectedAt05": 8,
+      "detectedAt065": 8,
+      "meanScore": 0.7707
+    },
+    "A11": {
+      "n": 10,
+      "detectedAt05": 10,
+      "detectedAt065": 10,
+      "meanScore": 0.9978
+    },
+    "A12": {
+      "n": 10,
+      "detectedAt05": 7,
+      "detectedAt065": 7,
+      "meanScore": 0.6718
+    },
+    "A13": {
+      "n": 10,
+      "detectedAt05": 10,
+      "detectedAt065": 10,
+      "meanScore": 0.9992
+    },
+    "A14": {
+      "n": 10,
+      "detectedAt05": 10,
+      "detectedAt065": 10,
+      "meanScore": 0.9996
+    },
+    "A15": {
+      "n": 10,
+      "detectedAt05": 10,
+      "detectedAt065": 10,
+      "meanScore": 0.9724
+    },
+    "A16": {
+      "n": 10,
+      "detectedAt05": 10,
+      "detectedAt065": 10,
+      "meanScore": 0.9973
+    },
+    "A17": {
+      "n": 10,
+      "detectedAt05": 10,
+      "detectedAt065": 9,
+      "meanScore": 0.9627
+    },
+    "A18": {
+      "n": 10,
+      "detectedAt05": 4,
+      "detectedAt065": 4,
+      "meanScore": 0.4037
+    },
+    "A19": {
+      "n": 10,
+      "detectedAt05": 10,
+      "detectedAt065": 10,
+      "meanScore": 0.9976
+    }
+  },
+  "latencyMs": {
+    "n": 260,
+    "mean": 1240.1,
+    "median": 1269.1,
+    "p95": 1537.1,
+    "min": 781,
+    "max": 2336.9
+  },
+  "recordsSummaryNote": "In-domain ASVspoof 2019 LA eval subset (unseen speakers & unseen attacks A07-A19). Does not generalize directly to compressed real-world video-conferencing speech."
+}

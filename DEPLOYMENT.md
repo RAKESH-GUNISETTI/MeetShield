@@ -3,6 +3,15 @@
 This guide walks step by step through deploying **MeetShield Evidence Vault** from the `main` branch of `https://github.com/RAKESH-GUNISETTI/MeetShield.git` to **Vercel** backed by a **fresh managed PostgreSQL database on Neon Free**.
 
 > **Fresh Database Policy:** Production starts with an empty schema initialized by `server/db/init/00-roles.sql` and migrations `0001`–`0006`. Do **not** import or migrate local development records, users, cases, or evidence.
+>
+> **Current Live Production Topology (verified via `/api/health` on `https://meetshield-ai.vercel.app`):**
+>
+> - **Vercel project:** `https://meetshield-ai.vercel.app` (`main` branch, function region `sin1`, `nodejs24.x`, `poolMaxConnections: 1`, `serverlessMode: true`)
+> - **Neon project / branch / database:** `meetshield-production` / `production` / dedicated `meetshield` database (`database: "ok"`, `storageBackend: "postgres_bytea"`)
+> - **Roles:** `meetshield_app` (pooled runtime `DATABASE_URL`) and `meetshield_readonly` (read-only DBA inspection), both non-superuser with login enabled
+> - **Live feature flags observed on `/api/health`:** `authConfigured: true`, `googleOAuthConfigured: true`, `emailRecoveryConfigured: false`, `emailVerificationConfigured: false` (added in hardening), `cronEndpointConfigured: false`, `retentionDeletionEnabled: false`
+> - **Remaining production setup:** Set `MEETSHIELD_CRON_SECRET` (or `CRON_SECRET`) on Vercel for `/api/cron/jobs`, rotate & configure Resend SMTP vars to enable email recovery & verification, and keep `MEETSHIELD_ENABLE_RETENTION_DELETION=false`.
+> - **Security note on external QA test accounts:** If an external testing agent created test accounts or cases and printed their credentials, treat those credentials as exposed—disable or reset those accounts manually via an authorized database/admin action rather than reusing them. Never delete production data blindly without verifying ownership.
 
 ---
 

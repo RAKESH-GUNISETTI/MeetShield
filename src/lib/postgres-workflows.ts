@@ -202,10 +202,41 @@ export const pgUpdateCaseServerFn = createServerFn({ method: "POST" })
   });
 
 export const pgGetCaseVaultServerFn = createServerFn({ method: "GET" })
-  .validator((data: unknown) => z.object({ caseId: z.string().uuid() }).parse(data))
+  .validator((data: unknown) =>
+    z
+      .object({
+        caseId: z.string().uuid(),
+        reportId: z.string().min(1).max(64).optional(),
+      })
+      .parse(data),
+  )
   .handler(async ({ data }) => {
     const { ctx, retentionRepo } = await loadServerDeps();
-    return retentionRepo.getCaseVaultBundleFromDb(ctx, data.caseId);
+    return retentionRepo.getCaseVaultBundleFromDb(
+      ctx,
+      data.caseId,
+      undefined,
+      data.reportId ?? null,
+    );
+  });
+
+export const pgRecordReportExportServerFn = createServerFn({ method: "POST" })
+  .validator((data: unknown) =>
+    z
+      .object({
+        caseId: z.string().uuid(),
+        format: z.enum(["PDF", "JSON"]),
+        reportId: z.string().max(64).optional(),
+        sha256: z
+          .string()
+          .regex(/^[0-9a-f]{64}$/)
+          .optional(),
+      })
+      .parse(data),
+  )
+  .handler(async ({ data }) => {
+    const { ctx, retentionRepo } = await loadServerDeps();
+    return retentionRepo.recordReportExportAudit(ctx, data);
   });
 
 export const pgLoadWorkspaceVaultInventoryServerFn = createServerFn({ method: "POST" })

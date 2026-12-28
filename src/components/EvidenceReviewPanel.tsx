@@ -49,7 +49,18 @@ import type {
 } from "@/lib/forensic/rppg-observation";
 import type { RppgProcessingResult } from "@/lib/forensic/rppg-processing";
 import type { SupportedLanguage } from "@/lib/preferences";
+import type { SavedEvidenceMetadataRecord, SavedEvidenceSummary } from "@/lib/vault-storage";
 import { workspaceText, type WorkspaceCopyKey } from "@/lib/workspace-copy";
+
+export type EvidenceExportContext = {
+  caseId?: string | undefined;
+  caseReference?: string | undefined;
+  reportId?: string | undefined;
+  fileName?: string | undefined;
+  sha256?: string | undefined;
+  outcome?: "INCONCLUSIVE" | undefined;
+  analyzedAt?: string | undefined;
+};
 
 const PAGE_SIZE = 10;
 const RPPG_AUDIT_PAGE_SIZE = 25;
@@ -279,6 +290,10 @@ function RppgAcquisitionFrameAudit({
 
 export const EvidenceReviewPanel = memo(function EvidenceReviewPanel({
   bundle,
+  savedEvidenceSummary = null,
+  savedEvidenceRecords = [],
+  exportContext,
+  onExportAudit,
   faceSampling,
   rppgAcquisition,
   rppgProcessing,
@@ -287,6 +302,10 @@ export const EvidenceReviewPanel = memo(function EvidenceReviewPanel({
   language = "en",
 }: {
   bundle: EvidenceBundle | null;
+  savedEvidenceSummary?: SavedEvidenceSummary | null | undefined;
+  savedEvidenceRecords?: SavedEvidenceMetadataRecord[] | undefined;
+  exportContext?: EvidenceExportContext | undefined;
+  onExportAudit?: (() => Promise<void> | void) | undefined;
   faceSampling?: FaceSamplingResult | null;
   rppgAcquisition?: RppgAcquisitionResult | null;
   rppgProcessing?: RppgProcessingResult | null;
@@ -550,13 +569,36 @@ export const EvidenceReviewPanel = memo(function EvidenceReviewPanel({
   function handleExportMetadataJson() {
     if (!bundle) return;
     const validated = EvidenceBundleSchema.parse(bundle);
-    const jsonBlob = new Blob([JSON.stringify(validated, null, 2)], {
+    const payload = {
+      exportSchemaVersion: "meetshield-evidence-export-v1" as const,
+      sourceOrigin: "browser_local_session" as const,
+      exportedAt: new Date().toISOString(),
+      caseContext: {
+        caseId: exportContext?.caseId ?? null,
+        caseReference: exportContext?.caseReference ?? null,
+        reportId: exportContext?.reportId ?? null,
+        fileName: exportContext?.fileName ?? null,
+        sha256: exportContext?.sha256 ?? null,
+        outcome: exportContext?.outcome ?? "INCONCLUSIVE",
+        analyzedAt: exportContext?.analyzedAt ?? null,
+        evidenceRecordCount: validated.evidence.length,
+        ruleTraceCount: validated.ruleTraces.length,
+      },
+      privacyNotice:
+        "Metadata provenance export only. Contains zero raw media bytes, decoded frames, audio waveforms, face images, embeddings, or credentials.",
+      // Preserve full validated meetshield-evidence-v1 bundle for backward compatibility.
+      ...validated,
+    };
+    const jsonBlob = new Blob([JSON.stringify(payload, null, 2)], {
       type: "application/json",
     });
     const url = URL.createObjectURL(jsonBlob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `meetshield-evidence-bundle-${validated.schemaVersion}.json`;
+    const refPart = exportContext?.reportId
+      ? `-${exportContext.reportId}`
+      : `-${validated.schemaVersion}`;
+    link.download = `meetshield-evidence-bundle${refPart}.json`;
     try {
       document.body.appendChild(link);
       link.click();
@@ -564,7 +606,66 @@ export const EvidenceReviewPanel = memo(function EvidenceReviewPanel({
       link.remove();
       URL.revokeObjectURL(url);
     }
+    void onExportAudit?.();
   }
+
+  function handleExportSavedMetadataJson() {
+    if (savedEvidenceRecords.length === 0) return;
+    const payload = {
+      exportSchemaVersion: "meetshield-evidence-export-v1" as const,
+      sourceOrigin: "postgresql_persisted_metadata" as const,
+      exportedAt: new Date().toISOString(),
+      caseContext: {
+        caseId: exportContext?.caseId ?? null,
+        caseReference: exportContext?.caseReference ?? null,
+        reportId: exportContext?.reportId ?? null,
+        fileName: exportContext?.fileName ?? null,
+        sha256: exportContext?.sha256 ?? null,
+        outcome: exportContext?.outcome ?? "INCONCLUSIVE",
+        analyzedAt: exportContext?.analyzedAt ?? null,
+        totalBundleRecordCount: savedEvidenceSummary?.totalRecords ?? savedEvidenceRecords.length,
+        persistedRecordCount: savedEvidenceRecords.length,
+        ruleTraceCount: savedEvidenceSummary?.ruleTracesCount ?? 0,
+      },
+      privacyNotice:
+        "Persisted PostgreSQL metadata snapshot (bounded to 250 records per report). Contains zero raw media bytes, decoded frames, audio waveforms, face images, embeddings, or credentials.",
+      summary: savedEvidenceSummary,
+      evidenceRecords: savedEvidenceRecords,
+    };
+    const jsonBlob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(jsonBlob);
+    const link = document.createElement("a");
+    link.href = url;
+    const refPart = exportContext?.reportId ? `-${exportContext.reportId}` : "";
+    link.download = `meetshield-saved-evidence${refPart}.json`;
+    try {
+      document.body.appendChild(link);
+      link.click();
+    } finally {
+      link.remove();
+      URL.revokeObjectURL(url);
+    }
+    void onExportAudit?.();
+  }
+
+  const persistedFiltered = useMemo(() => {
+    if (bundle || savedEvidenceRecords.length === 0) return [];
+    const q = searchFilter.trim().toLowerCase();
+    return savedEvidenceRecords.filter((rec) => {
+      if (statusFilter !== "ALL" && rec.status !== statusFilter) return false;
+      if (branchFilter !== "ALL" && rec.branch !== branchFilter) return false;
+      if (!q) return true;
+      return (
+        rec.id.toLowerCase().includes(q) ||
+        rec.category.toLowerCase().includes(q) ||
+        rec.branch.toLowerCase().includes(q) ||
+        rec.summary.toLowerCase().includes(q) ||
+        rec.methodId.toLowerCase().includes(q)
+      );
+    });
+  }, [bundle, savedEvidenceRecords, searchFilter, statusFilter, branchFilter]);
 
   return (
     <section
@@ -590,7 +691,7 @@ export const EvidenceReviewPanel = memo(function EvidenceReviewPanel({
           </p>
         </div>
 
-        {bundle && (
+        {bundle ? (
           <Button
             type="button"
             variant="outline"
@@ -601,7 +702,20 @@ export const EvidenceReviewPanel = memo(function EvidenceReviewPanel({
             <Download className="size-3.5" aria-hidden="true" />
             {text("Export metadata JSON")}
           </Button>
-        )}
+        ) : savedEvidenceRecords.length > 0 ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleExportSavedMetadataJson}
+            className="shrink-0 self-start lg:self-auto"
+          >
+            <Download className="size-3.5" aria-hidden="true" />
+            {language === "es"
+              ? "Exportar metadatos guardados (JSON)"
+              : "Export saved metadata JSON"}
+          </Button>
+        ) : null}
       </div>
 
       {/* Mandatory Human-Review Boundary */}
@@ -657,17 +771,225 @@ export const EvidenceReviewPanel = memo(function EvidenceReviewPanel({
         </div>
       )}
 
-      {!loading && !error && (!bundle || !overview || !timeline) && (
-        <div className="flex flex-col items-center rounded-lg border border-dashed border-border bg-muted/15 px-6 py-10 text-center">
-          <ScanFace className="size-7 text-muted-foreground" aria-hidden="true" />
-          <h4 className="mt-3 text-sm font-semibold">{text("No evidence bundle loaded")}</h4>
-          <p className="mt-1 max-w-md text-xs leading-5 text-muted-foreground">
-            {text(
-              "Run local media sampling above to inspect browser-local audio and face observations, source-clock timestamps, quality conditions, and rule traces.",
+      {!loading &&
+        !error &&
+        (!bundle || !overview || !timeline) &&
+        savedEvidenceRecords.length > 0 && (
+          <div className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <div className="rounded-lg border border-border bg-muted/20 p-3">
+                <p className="font-mono text-[10px] uppercase text-muted-foreground">
+                  {language === "es" ? "Total del paquete" : "Total bundle records"}
+                </p>
+                <p className="mt-1 font-mono text-xl font-semibold tabular-nums">
+                  {savedEvidenceSummary?.totalRecords ?? savedEvidenceRecords.length}
+                </p>
+                <p className="mt-0.5 text-[10px] text-muted-foreground">
+                  {savedEvidenceRecords.length} persisted in PostgreSQL
+                </p>
+              </div>
+              <div className="rounded-lg border border-border bg-muted/20 p-3">
+                <p className="font-mono text-[10px] uppercase text-muted-foreground">
+                  {text("Available")}
+                </p>
+                <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-chart-1">
+                  {savedEvidenceSummary?.availableCount ??
+                    savedEvidenceRecords.filter((r) => r.status === "AVAILABLE").length}
+                </p>
+              </div>
+              <div className="rounded-lg border border-border bg-muted/20 p-3">
+                <p className="font-mono text-[10px] uppercase text-muted-foreground">
+                  {text("Unavailable")}
+                </p>
+                <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-muted-foreground">
+                  {savedEvidenceSummary?.unavailableCount ??
+                    savedEvidenceRecords.filter((r) => r.status === "UNAVAILABLE").length}
+                </p>
+              </div>
+              <div className="rounded-lg border border-border bg-muted/20 p-3">
+                <p className="font-mono text-[10px] uppercase text-muted-foreground">
+                  {text("Insufficient quality")}
+                </p>
+                <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-destructive">
+                  {savedEvidenceSummary?.insufficientQualityCount ??
+                    savedEvidenceRecords.filter((r) => r.status === "INSUFFICIENT_QUALITY").length}
+                </p>
+              </div>
+              <div className="rounded-lg border border-border bg-muted/20 p-3">
+                <p className="font-mono text-[10px] uppercase text-muted-foreground">
+                  {text("INCONCLUSIVE")}
+                </p>
+                <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-chart-2">
+                  {savedEvidenceSummary?.inconclusiveCount ??
+                    savedEvidenceRecords.filter((r) => r.status === "INCONCLUSIVE").length}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-[200px] flex-1">
+                <Search
+                  className="pointer-events-none absolute left-2.5 top-2.5 size-3.5 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <Input
+                  type="search"
+                  value={searchInput}
+                  onChange={(e) => {
+                    setSearchInput(e.target.value);
+                    setSearchFilter(e.target.value.trim());
+                    setPage(0);
+                  }}
+                  placeholder={
+                    language === "es"
+                      ? "Buscar registros de evidencia guardados..."
+                      : "Search saved evidence metadata..."
+                  }
+                  className="pl-8 text-xs"
+                />
+              </div>
+              <Select
+                value={statusFilter}
+                onValueChange={(v) => {
+                  setStatusFilter(v as EvidenceStatusFilter);
+                  setPage(0);
+                }}
+              >
+                <SelectTrigger className="w-[170px] text-xs" aria-label="Filter saved status">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ALL">All statuses</SelectItem>
+                  <SelectItem value="AVAILABLE">AVAILABLE</SelectItem>
+                  <SelectItem value="UNAVAILABLE">UNAVAILABLE</SelectItem>
+                  <SelectItem value="INSUFFICIENT_QUALITY">INSUFFICIENT_QUALITY</SelectItem>
+                  <SelectItem value="INCONCLUSIVE">INCONCLUSIVE</SelectItem>
+                </SelectContent>
+              </Select>
+              <Select
+                value={branchFilter}
+                onValueChange={(v) => {
+                  setBranchFilter(v as EvidenceBranchFilter);
+                  setPage(0);
+                }}
+              >
+                <SelectTrigger className="w-[150px] text-xs" aria-label="Filter saved branch">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ALL">All branches</SelectItem>
+                  <SelectItem value="FACE_MOTION">FACE_MOTION</SelectItem>
+                  <SelectItem value="AUDIO_SIGNAL">AUDIO_SIGNAL</SelectItem>
+                  <SelectItem value="RPPG">RPPG</SelectItem>
+                  <SelectItem value="MEDIA_QUALITY">MEDIA_QUALITY</SelectItem>
+                  <SelectItem value="AUDIO_VIDEO_SYNCHRONIZATION">
+                    AUDIO_VIDEO_SYNCHRONIZATION
+                  </SelectItem>
+                  <SelectItem value="TEMPORAL_CONSISTENCY">TEMPORAL_CONSISTENCY</SelectItem>
+                  <SelectItem value="EVIDENCE_FUSION">EVIDENCE_FUSION</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <p className="text-[11px] text-muted-foreground">
+              {language === "es"
+                ? `Mostrando metadatos persistidos en PostgreSQL (máx. 250 por informe). Reanaliza el archivo localmente solo si necesitas ver formas de onda o cuadros en memoria.`
+                : `Showing ${persistedFiltered.length} of ${savedEvidenceRecords.length} persisted PostgreSQL metadata records (raw media, waveforms, and decoded frames remain browser-local).`}
+            </p>
+
+            <div className="divide-y divide-border rounded-lg border border-border bg-background/40">
+              {persistedFiltered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((rec) => (
+                <div key={rec.id} className="space-y-1 p-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono font-semibold text-foreground">{rec.id}</span>
+                      <Badge variant="outline" className="font-mono text-[10px]">
+                        {rec.branch}
+                      </Badge>
+                      <Badge
+                        variant="outline"
+                        className={`font-mono text-[10px] ${
+                          rec.status === "AVAILABLE"
+                            ? "border-chart-1/35 bg-chart-1/10 text-chart-1"
+                            : rec.status === "INSUFFICIENT_QUALITY"
+                              ? "border-destructive/35 bg-destructive/10 text-destructive"
+                              : rec.status === "INCONCLUSIVE"
+                                ? "border-chart-2/35 bg-chart-2/10 text-chart-2"
+                                : "border-muted-foreground/30 bg-muted text-muted-foreground"
+                        }`}
+                      >
+                        {rec.status}
+                      </Badge>
+                    </div>
+                    <span className="font-mono text-[10px] text-muted-foreground">
+                      {rec.startSec !== null
+                        ? `${rec.startSec.toFixed(2)}s${rec.endSec !== null ? `–${rec.endSec.toFixed(2)}s` : ""}`
+                        : "summary"}
+                    </span>
+                  </div>
+                  <p className="text-muted-foreground">{rec.summary}</p>
+                  <p className="font-mono text-[10px] text-muted-foreground/80">
+                    {rec.methodId}@{rec.methodVersion} · quality: {rec.qualityStatus} ·{" "}
+                    {rec.evaluationStatus}
+                  </p>
+                </div>
+              ))}
+              {persistedFiltered.length === 0 && (
+                <p className="p-6 text-center text-xs text-muted-foreground">
+                  No persisted evidence records match the current search or filters.
+                </p>
+              )}
+            </div>
+
+            {persistedFiltered.length > PAGE_SIZE && (
+              <nav
+                className="flex items-center justify-between text-xs"
+                aria-label="Saved evidence pagination"
+              >
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={page === 0}
+                  onClick={() => setPage((p) => Math.max(0, p - 1))}
+                >
+                  {text("Previous")}
+                </Button>
+                <span className="font-mono text-muted-foreground">
+                  Page {page + 1} of {Math.ceil(persistedFiltered.length / PAGE_SIZE)}
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={(page + 1) * PAGE_SIZE >= persistedFiltered.length}
+                  onClick={() =>
+                    setPage((p) =>
+                      Math.min(Math.ceil(persistedFiltered.length / PAGE_SIZE) - 1, p + 1),
+                    )
+                  }
+                >
+                  {text("Next")}
+                </Button>
+              </nav>
             )}
-          </p>
-        </div>
-      )}
+          </div>
+        )}
+
+      {!loading &&
+        !error &&
+        (!bundle || !overview || !timeline) &&
+        savedEvidenceRecords.length === 0 && (
+          <div className="flex flex-col items-center rounded-lg border border-dashed border-border bg-muted/15 px-6 py-10 text-center">
+            <ScanFace className="size-7 text-muted-foreground" aria-hidden="true" />
+            <h4 className="mt-3 text-sm font-semibold">{text("No evidence bundle loaded")}</h4>
+            <p className="mt-1 max-w-md text-xs leading-5 text-muted-foreground">
+              {text(
+                "Run local media sampling above to inspect browser-local audio and face observations, source-clock timestamps, quality conditions, and rule traces.",
+              )}
+            </p>
+          </div>
+        )}
 
       {!loading && bundle && overview && timeline && (
         <div className="space-y-6">

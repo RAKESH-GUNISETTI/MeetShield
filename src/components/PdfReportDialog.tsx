@@ -104,8 +104,9 @@ export function PdfReportDialog({
             Case Summary PDF Preview
           </DialogTitle>
           <DialogDescription>
-            Generates a client-side PDF with exploratory measurements and an unverified snapshot of
-            legacy Storage records.
+            {investigator.language === "es"
+              ? "Genera un PDF local con mediciones exploratorias del navegador y registros de custodia de PostgreSQL."
+              : "Generates a client-side PDF combining exploratory browser-local measurements with authoritative PostgreSQL case, review, and audit records."}
           </DialogDescription>
         </DialogHeader>
 
@@ -127,9 +128,9 @@ export function PdfReportDialog({
               <p className="font-mono text-[10px] uppercase text-muted-foreground">Signal sample</p>
               <p className="mt-0.5 font-medium">
                 {vault.forensicReport
-                  ? "Exploratory Storage snapshot (unverified)"
+                  ? "Saved PostgreSQL metadata (INCONCLUSIVE)"
                   : sessionReport
-                    ? "Browser-session only (not persisted)"
+                    ? "Browser-session only (not yet saved)"
                     : vault.legacyForensicReport
                       ? "Legacy report requires re-analysis"
                       : "Not run yet"}
@@ -145,7 +146,7 @@ export function PdfReportDialog({
               <p className="font-mono text-[10px] uppercase text-muted-foreground">
                 Review decisions
               </p>
-              <p className="mt-0.5 font-medium">{vault.decisions.length} in unverified snapshot</p>
+              <p className="mt-0.5 font-medium">{vault.decisions.length} recorded in PostgreSQL</p>
             </div>
           </div>
           <p className="border-t border-border pt-2 font-mono text-[10px] text-muted-foreground">
@@ -160,8 +161,9 @@ export function PdfReportDialog({
         <div className="flex items-start gap-2.5 text-xs text-muted-foreground">
           <ShieldCheck className="mt-0.5 size-4 shrink-0 text-chart-1" aria-hidden="true" />
           <span>
-            Exporting is not recorded in the server audit table. Legacy review and retention JSON is
-            owner-editable and is not an authoritative record.
+            Exporting records a <code>report.exported</code> event in the append-only PostgreSQL
+            audit log. Review decisions are authoritative application workflow records, while
+            browser-local signal measurements remain exploratory and INCONCLUSIVE.
           </span>
         </div>
 

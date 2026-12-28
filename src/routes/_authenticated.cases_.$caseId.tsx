@@ -52,11 +52,11 @@ import {
 } from "@/lib/meetshield-data";
 import { extractExtendedProfile, formatTimestamp, type SupportedLanguage } from "@/lib/preferences";
 import { parseUserRole } from "@/lib/rbac";
-import { pgAuthorizeCasePermissionServerFn } from "@/lib/postgres-workflows";
 import type { RetentionPolicy } from "@/lib/security";
 import {
   caseVaultQueryOptions,
   purgeRetainedMediaFromVault,
+  recordReportExportInVault,
   recordReviewDecisionInVault,
   retainMediaInPrivateVault,
   saveForensicReportToVault,
@@ -125,8 +125,41 @@ export const Route = createFileRoute("/_authenticated/cases_/$caseId")({
   pendingMs: 0,
   pendingMinMs: 0,
   pendingComponent: CaseDetailPendingShell,
+  notFoundComponent: CaseNotFoundComponent,
   component: CaseDetailPage,
 });
+
+function CaseNotFoundComponent() {
+  useEffect(() => {
+    document.title = "Case Not Found | MeetShield";
+  }, []);
+
+  return (
+    <div className="flex min-h-[60vh] items-center justify-center px-4 py-12">
+      <div className="max-w-md rounded-xl border border-border bg-card p-8 text-center shadow-lg">
+        <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
+          Case unavailable · 404
+        </p>
+        <h1 className="mt-2 text-2xl font-semibold text-foreground">Case record not found</h1>
+        <p className="mt-2 text-sm leading-6 text-muted-foreground">
+          This case record could not be found, may have been removed, or you may not have access to
+          view it.
+        </p>
+        <div className="mt-6 flex flex-wrap justify-center gap-3">
+          <Button asChild>
+            <Link to="/cases">
+              <ArrowLeft className="size-4" aria-hidden="true" />
+              Back to case files
+            </Link>
+          </Button>
+          <Button asChild variant="outline">
+            <Link to="/dashboard">Workspace</Link>
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function CaseDetailPendingShell() {
   return (
@@ -251,11 +284,15 @@ function CaseDetailPage() {
     workspaceText(language, key, values);
   const queryClient = useQueryClient();
 
-  useEffect(() => {
-    document.title = `${workspaceText(language, "Case Record")} | MeetShield`;
-  }, [language]);
+  const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
 
-  const vaultQuery = useQuery(caseVaultQueryOptions(currentUser.id, caseId));
+  useEffect(() => {
+    const trimmed = data.record.title.trim();
+    const displayTitle = trimmed.length > 64 ? `${trimmed.slice(0, 61)}…` : trimmed;
+    document.title = `${displayTitle || workspaceText(language, "Case Record")} | MeetShield`;
+  }, [data.record.title, language]);
+
+  const vaultQuery = useQuery(caseVaultQueryOptions(currentUser.id, caseId, selectedReportId));
 
   const [editOpen, setEditOpen] = useState(false);
   const [pdfOpen, setPdfOpen] = useState(false);
@@ -285,6 +322,7 @@ function CaseDetailPage() {
     setPdfMounted(false);
     setSaving(false);
     setError("");
+    setSelectedReportId(null);
     setLastLocalFile(null);
     setSessionAnalysis({
       report: null,
@@ -299,6 +337,9 @@ function CaseDetailPage() {
     forensicReport: null,
     legacyForensicReport: false,
     savedEvidenceSummary: null,
+    savedEvidenceRecords: [],
+    reportHistory: [],
+    selectedReportId: null,
     retention: {
       policy: "ZERO_RETENTION" as RetentionPolicy,
       legalHoldReason: "",
@@ -345,8 +386,13 @@ function CaseDetailPage() {
       await refreshCaseAndVault();
       setEditOpen(false);
       toast.success(text("Case file updated."));
-    } catch {
-      setError(text("The case could not be updated. Please try again."));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "";
+      if (/case title|at least 1|exceed 160/i.test(message)) {
+        setError(message);
+      } else {
+        setError(text("The case could not be updated. Please try again."));
+      }
     } finally {
       setSaving(false);
     }
@@ -359,6 +405,7 @@ function CaseDetailPage() {
       report,
       evidenceBundle: sessionAnalysis.evidenceBundle,
     });
+    setSelectedReportId(report.reportId);
     await refreshCaseAndVault();
   }
 
@@ -577,8 +624,23 @@ function CaseDetailPage() {
           >
             <ForensicAnalyzerPanel
               key={caseId}
+              caseId={caseId}
+              caseReference={caseReference}
               savedReport={vault.forensicReport}
               savedEvidenceSummary={vault.savedEvidenceSummary ?? null}
+              savedEvidenceRecords={vault.savedEvidenceRecords ?? []}
+              reportHistory={vault.reportHistory ?? []}
+              selectedReportId={selectedReportId ?? vault.selectedReportId ?? null}
+              onSelectReport={(reportId) => setSelectedReportId(reportId)}
+              onRecordJsonExport={async (meta) => {
+                await recordReportExportInVault({
+                  caseId,
+                  format: "JSON",
+                  reportId: meta.reportId,
+                  sha256: meta.sha256,
+                });
+                await refreshCaseAndVault();
+              }}
               legacyReportNeedsReview={vault.legacyForensicReport}
               role={ext.role}
               language={ext.preferences.language}
@@ -903,11 +965,16 @@ function CaseDetailPage() {
               language: ext.preferences.language,
               timezone: ext.preferences.timezone,
             }}
-            onBeforeExport={() =>
-              pgAuthorizeCasePermissionServerFn({
-                data: { caseId, permission: "report:export" },
-              }).then(() => undefined)
-            }
+            onBeforeExport={async () => {
+              const activeRep = sessionAnalysis.report ?? vault.forensicReport;
+              await recordReportExportInVault({
+                caseId,
+                format: "PDF",
+                reportId: activeRep?.reportId,
+                sha256: activeRep?.sha256,
+              });
+              await refreshCaseAndVault();
+            }}
           />
         </Suspense>
       )}
@@ -927,10 +994,17 @@ function ActivityItem({
   const text = (key: WorkspaceCopyKey, values?: Record<string, string | number>) =>
     workspaceText(language, key, values);
   const details = event.details;
-  let description = text("Case record updated.");
-  if (event.event_type === "case.created") {
+  const originalEventType =
+    typeof details["original_event_type"] === "string"
+      ? details["original_event_type"]
+      : event.event_type;
+  let description =
+    typeof details["summary"] === "string" && details["summary"].trim()
+      ? details["summary"]
+      : text("Case record updated.");
+  if (event.event_type === "case.created" && typeof details["summary"] !== "string") {
     description = text("Case record created.");
-  } else {
+  } else if (typeof details["summary"] !== "string") {
     const changes: string[] = [];
     if (details["title_changed"] === true) changes.push(text("Title changed"));
     if (details["source_context_changed"] === true) {
@@ -962,8 +1036,8 @@ function ActivityItem({
             {formatDateFn(event.created_at)}
           </time>
         </div>
-        <p className="mt-1 text-xs text-muted-foreground">
-          {event.actor_id ? text("You") : text("System")}
+        <p className="mt-1 font-mono text-[10px] uppercase text-muted-foreground">
+          {originalEventType} · {event.actor_id ? text("You") : text("System")}
         </p>
       </div>
     </li>

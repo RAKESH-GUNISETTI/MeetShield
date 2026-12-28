@@ -325,7 +325,7 @@ test("theme menu supports keyboard navigation, Escape/outside close and persiste
 
 test("authenticated routes fail closed to auth without a session", async ({ page }) => {
   await page.goto("/dashboard", { waitUntil: "domcontentloaded" });
-  await expect(page).toHaveURL(/\/auth$/, { timeout: 30_000 });
+  await expect(page).toHaveURL(/\/auth(?:\?next=%2Fdashboard)?$/, { timeout: 30_000 });
   await expect(page.getByRole("main")).toBeVisible({ timeout: 30_000 });
 });
 

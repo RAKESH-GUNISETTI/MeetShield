@@ -94,12 +94,47 @@ async function withSecurityHeaders(response: Response): Promise<Response> {
   });
 }
 
+const PROTECTED_PAGE_PREFIXES = ["/dashboard", "/cases", "/retention", "/profile", "/settings"];
+
+function isProtectedPagePath(pathname: string): boolean {
+  const clean = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  return PROTECTED_PAGE_PREFIXES.some(
+    (prefix) => clean === prefix || clean.startsWith(`${prefix}/`),
+  );
+}
+
+function hasBetterAuthSessionCookie(cookieHeader: string | null): boolean {
+  if (!cookieHeader) return false;
+  return /(?:^|;\s*)(?:__Secure-)?better-auth\.session_token=[^;\s]+/.test(cookieHeader);
+}
+
 // Hosting compresses every response at the edge. Never compress a body (gzip, brotli,
 // CompressionStream) or set content-encoding here or in a server route: the body gets encoded
 // twice and renders garbled.
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
+      const url = new URL(request.url);
+      if (
+        (request.method === "GET" || request.method === "HEAD") &&
+        isProtectedPagePath(url.pathname) &&
+        !hasBetterAuthSessionCookie(request.headers.get("cookie"))
+      ) {
+        const redirectTarget = new URL("/auth", url.origin);
+        const nextPath = `${url.pathname}${url.search}`;
+        if (nextPath && nextPath.startsWith("/") && !nextPath.startsWith("//")) {
+          redirectTarget.searchParams.set("next", nextPath);
+        }
+        return await withSecurityHeaders(
+          new Response(null, {
+            status: 302,
+            headers: {
+              location: `${redirectTarget.pathname}${redirectTarget.search}`,
+              "cache-control": "no-store",
+            },
+          }),
+        );
+      }
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
       const normalized = await normalizeCatastrophicSsrResponse(response);

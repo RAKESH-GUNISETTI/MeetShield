@@ -13,6 +13,9 @@ import {
   type CaseRetentionState,
   type CaseVaultBundle,
   type ReviewDecisionRecord,
+  type SavedEvidenceMetadataRecord,
+  type SavedEvidenceSummary,
+  type SavedReportHistoryItem,
   type VaultAuditAction,
   type VaultAuditEntry,
 } from "../../src/lib/vault-storage";
@@ -27,18 +30,84 @@ import type { UserRole } from "../../src/lib/rbac";
 const DEFAULT_RETENTION_UPDATED_AT = new Date(0).toISOString();
 
 function mapAuditAction(eventType: string): VaultAuditAction {
-  switch (eventType) {
-    case "forensic.analyzed":
-    case "retention.updated":
-    case "media.retained":
-    case "media.purged":
-    case "media.auto_expired":
-    case "review.decided":
-    case "report.exported":
-      return eventType;
-    default:
-      return "report.exported";
-  }
+  const normalized = eventType.trim();
+  if (!normalized) return "case.updated";
+  return normalized as VaultAuditAction;
+}
+
+function parseSavedEvidenceSummary(
+  rawSummary: Record<string, string | number | boolean | null> | null | undefined,
+  persistedRecordCount?: number,
+): SavedEvidenceSummary | null {
+  if (!rawSummary || typeof rawSummary !== "object") return null;
+  if (typeof rawSummary["totalRecords"] !== "number") return null;
+  return {
+    schemaVersion: String(rawSummary["schemaVersion"] ?? "meetshield-evidence-v1"),
+    totalRecords: Number(rawSummary["totalRecords"] ?? 0),
+    availableCount: Number(rawSummary["availableCount"] ?? 0),
+    unavailableCount: Number(rawSummary["unavailableCount"] ?? 0),
+    insufficientQualityCount: Number(rawSummary["insufficientQualityCount"] ?? 0),
+    inconclusiveCount: Number(rawSummary["inconclusiveCount"] ?? 0),
+    ruleTracesCount: Number(rawSummary["ruleTracesCount"] ?? 0),
+    ...(persistedRecordCount !== undefined ? { persistedRecordCount } : {}),
+    ...(typeof rawSummary["faceVisibleSampleFraction"] === "number" ||
+    rawSummary["faceVisibleSampleFraction"] === null
+      ? {
+          faceVisibleSampleFraction: rawSummary["faceVisibleSampleFraction"] as number | null,
+        }
+      : {}),
+    ...(typeof rawSummary["rppgStatus"] === "string" || rawSummary["rppgStatus"] === null
+      ? { rppgStatus: rawSummary["rppgStatus"] as string | null }
+      : {}),
+    ...(typeof rawSummary["rppgReason"] === "string" || rawSummary["rppgReason"] === null
+      ? { rppgReason: rawSummary["rppgReason"] as string | null }
+      : {}),
+    ...(typeof rawSummary["silentWindowFraction"] === "number" ||
+    rawSummary["silentWindowFraction"] === null
+      ? { silentWindowFraction: rawSummary["silentWindowFraction"] as number | null }
+      : {}),
+  };
+}
+
+export async function recordReportExportAudit(
+  ctx: AuthenticatedContext,
+  params: {
+    caseId: string;
+    format: "PDF" | "JSON";
+    reportId?: string | undefined;
+    sha256?: string | undefined;
+  },
+  pool: DbPoolLike = getDatabasePool(),
+): Promise<{ authorized: true; role: UserRole; caseId: string; auditEventId: string }> {
+  const role = assertServerPermission(ctx, "report:export");
+  return withAuthenticatedTransaction(
+    { userId: ctx.userId, role: ctx.role },
+    async (client) => {
+      const own = await client.query<{ id: string }>(
+        `SELECT id FROM public.cases WHERE id = $1 AND owner_id = $2`,
+        [params.caseId, ctx.userId],
+      );
+      if (!own.rows[0]) {
+        throw new Error("Case not found or access denied.");
+      }
+      const event = await appendAuditEvent(client, {
+        caseId: params.caseId,
+        ownerId: ctx.userId,
+        actorId: ctx.userId,
+        actorName: ctx.displayName,
+        actorRole: ctx.role,
+        eventType: "report.exported",
+        summary: `Exported ${params.format} case summary${params.reportId ? ` (${params.reportId})` : ""}`,
+        details: {
+          format: params.format,
+          reportId: params.reportId ?? null,
+          sha256: params.sha256 ?? null,
+        },
+      });
+      return { authorized: true, role, caseId: params.caseId, auditEventId: event.id };
+    },
+    pool,
+  );
 }
 
 export async function getCaseRetentionState(
@@ -511,6 +580,7 @@ export async function getCaseVaultBundleFromDb(
   ctx: AuthenticatedContext,
   caseId: string,
   pool: DbPoolLike = getDatabasePool(),
+  requestedReportId?: string | null,
 ): Promise<CaseVaultBundle> {
   // Resolve dynamic module import before opening a DB transaction so we never
   // hold a pooled PostgreSQL connection across module evaluation.
@@ -519,17 +589,72 @@ export async function getCaseVaultBundleFromDb(
   return withAuthenticatedTransaction(
     { userId: ctx.userId, role: ctx.role },
     async (client) => {
-      const reportRes = await client.query<{
-        report_payload: unknown;
+      const historyRes = await client.query<{
+        id: string;
+        report_id: string;
+        file_name: string;
+        sha256: string;
+        outcome: "INCONCLUSIVE";
         evidence_summary: Record<string, string | number | boolean | null> | null;
+        analyzed_at: Date | string;
+        created_at: Date | string;
       }>(
-        `SELECT report_payload, evidence_summary
+        `SELECT id, report_id, file_name, sha256, outcome, evidence_summary, analyzed_at, created_at
          FROM public.forensic_reports
          WHERE case_id = $1 AND owner_id = $2
-         ORDER BY created_at DESC
-         LIMIT 1`,
+         ORDER BY created_at DESC, analyzed_at DESC
+         LIMIT 50`,
         [caseId, ctx.userId],
       );
+
+      const selectedMeta =
+        (requestedReportId
+          ? historyRes.rows.find((row) => row.report_id === requestedReportId)
+          : undefined) ??
+        historyRes.rows[0] ??
+        null;
+
+      const reportRes = selectedMeta
+        ? await client.query<{
+            id: string;
+            report_id: string;
+            report_payload: unknown;
+            evidence_summary: Record<string, string | number | boolean | null> | null;
+          }>(
+            `SELECT id, report_id, report_payload, evidence_summary
+             FROM public.forensic_reports
+             WHERE id = $1 AND case_id = $2 AND owner_id = $3
+             LIMIT 1`,
+            [selectedMeta.id, caseId, ctx.userId],
+          )
+        : { rows: [] };
+
+      const evidenceRowsRes = selectedMeta
+        ? await client.query<{
+            evidence_id: string;
+            schema_version: string;
+            branch: string;
+            category: string;
+            status: string;
+            quality_status: string;
+            method_id: string;
+            method_version: string;
+            evaluation_status: string;
+            start_sec: number | null;
+            end_sec: number | null;
+            summary: string;
+            metadata: Record<string, unknown> | null;
+          }>(
+            `SELECT evidence_id, schema_version, branch, category, status, quality_status,
+                    method_id, method_version, evaluation_status, start_sec, end_sec, summary, metadata
+             FROM public.evidence_metadata_records
+             WHERE forensic_report_pk = $1 AND case_id = $2 AND owner_id = $3
+             ORDER BY start_sec ASC NULLS LAST, evidence_id ASC
+             LIMIT 250`,
+            [selectedMeta.id, caseId, ctx.userId],
+          )
+        : { rows: [] };
+
       const policyRes = await client.query<{
         policy: RetentionPolicy;
         legal_hold_reason: string;
@@ -582,21 +707,50 @@ export async function getCaseVaultBundleFromDb(
       const forensicReport = reportRes.rows[0]
         ? parseForensicAnalysisReport(reportRes.rows[0].report_payload)
         : null;
-      const rawSummary = reportRes.rows[0]?.evidence_summary;
-      const savedEvidenceSummary =
-        rawSummary &&
-        typeof rawSummary === "object" &&
-        typeof rawSummary["totalRecords"] === "number"
-          ? {
-              schemaVersion: String(rawSummary["schemaVersion"] ?? "meetshield-evidence-v1"),
-              totalRecords: Number(rawSummary["totalRecords"] ?? 0),
-              availableCount: Number(rawSummary["availableCount"] ?? 0),
-              unavailableCount: Number(rawSummary["unavailableCount"] ?? 0),
-              insufficientQualityCount: Number(rawSummary["insufficientQualityCount"] ?? 0),
-              inconclusiveCount: Number(rawSummary["inconclusiveCount"] ?? 0),
-              ruleTracesCount: Number(rawSummary["ruleTracesCount"] ?? 0),
-            }
-          : null;
+      const savedEvidenceRecords: SavedEvidenceMetadataRecord[] = evidenceRowsRes.rows.map((r) => ({
+        id: r.evidence_id,
+        schemaVersion: r.schema_version,
+        branch: r.branch,
+        category: r.category,
+        status: r.status,
+        qualityStatus: r.quality_status,
+        methodId: r.method_id,
+        methodVersion: r.method_version,
+        evaluationStatus: r.evaluation_status,
+        startSec: r.start_sec === null || r.start_sec === undefined ? null : Number(r.start_sec),
+        endSec: r.end_sec === null || r.end_sec === undefined ? null : Number(r.end_sec),
+        summary: r.summary,
+        metadata:
+          r.metadata && typeof r.metadata === "object"
+            ? (Object.fromEntries(
+                Object.entries(r.metadata).map(([k, v]) => [
+                  k,
+                  typeof v === "string" ||
+                  typeof v === "number" ||
+                  typeof v === "boolean" ||
+                  v === null
+                    ? v
+                    : String(v),
+                ]),
+              ) as Record<string, string | number | boolean | null>)
+            : {},
+      }));
+      const savedEvidenceSummary = parseSavedEvidenceSummary(
+        reportRes.rows[0]?.evidence_summary,
+        savedEvidenceRecords.length,
+      );
+      const reportHistory: SavedReportHistoryItem[] = historyRes.rows.map((r, index) => ({
+        id: r.id,
+        reportId: r.report_id,
+        fileName: r.file_name,
+        sha256: r.sha256,
+        outcome: r.outcome,
+        analyzedAt:
+          r.analyzed_at instanceof Date ? r.analyzed_at.toISOString() : String(r.analyzed_at),
+        createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+        isLatest: index === 0,
+        evidenceSummary: parseSavedEvidenceSummary(r.evidence_summary),
+      }));
 
       const p = policyRes.rows[0];
       const m = mediaRes.rows[0];
@@ -657,6 +811,9 @@ export async function getCaseVaultBundleFromDb(
         forensicReport,
         legacyForensicReport: false,
         savedEvidenceSummary,
+        savedEvidenceRecords,
+        reportHistory,
+        selectedReportId: selectedMeta?.report_id ?? null,
         retention,
         decisions,
         auditTrail,

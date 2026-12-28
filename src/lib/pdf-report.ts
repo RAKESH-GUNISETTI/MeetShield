@@ -130,9 +130,9 @@ export async function generateForensicPdfBlob(
   drawSectionTitle("2. On-Device Signal Measurements");
   const report = input.vault.forensicReport ?? input.sessionReport ?? null;
   const reportOriginLabel = input.vault.forensicReport
-    ? "Exploratory Storage snapshot (unverified)"
+    ? "Saved PostgreSQL metadata record (browser-local analysis; INCONCLUSIVE)"
     : input.sessionReport
-      ? "Browser-session only (not persisted to Cloud)"
+      ? "Browser-session only (not yet saved to PostgreSQL)"
       : null;
   if (report) {
     drawKeyValue("Report ID", report.reportId);
@@ -174,7 +174,10 @@ export async function generateForensicPdfBlob(
       "Sampled audio RMS range",
       report.measurements.sampledAudioDynamicRangeDb === null
         ? "Unavailable"
-        : `Approximately ${report.measurements.sampledAudioDynamicRangeDb} dB`,
+        : report.measurements.sampledAudioDynamicRangeDb === 0 &&
+            report.quality.audio.silentWindowFraction === 1
+          ? "0 dB (constant amplitude / pure silence across all sampled windows)"
+          : `Approximately ${report.measurements.sampledAudioDynamicRangeDb} dB`,
     );
     drawKeyValue(
       "Normalized-window activity correlation (not AV sync)",
@@ -186,7 +189,19 @@ export async function generateForensicPdfBlob(
       "AV synchronization",
       `Unavailable: ${report.interpretation.audioVideoSynchronization.reason}`,
     );
-    drawKeyValue("rPPG", `Unavailable: ${report.interpretation.rPPG.reason}`);
+    const rppgRecFromBundle = input.sessionEvidenceBundle?.evidence.find(
+      (item) =>
+        item.branch === "RPPG" &&
+        (item.category === "rppg_processing_summary" ||
+          item.category === "rppg_acquisition_summary"),
+    );
+    const rppgDisplayStatus =
+      rppgRecFromBundle?.status ?? input.vault.savedEvidenceSummary?.rppgStatus ?? "UNAVAILABLE";
+    const rppgDisplayReason =
+      rppgRecFromBundle?.explanation.summary ??
+      input.vault.savedEvidenceSummary?.rppgReason ??
+      report.interpretation.rPPG.reason;
+    drawKeyValue("rPPG", `${rppgDisplayStatus.replaceAll("_", " ")}: ${rppgDisplayReason}`);
     drawKeyValue("Interpretation limits", report.interpretation.limitations.join(" "));
     drawKeyValue("Timestamp mapping", report.sampling.videoTimestampBasis);
     drawKeyValue("Audio timestamp mapping", report.sampling.audioTimestampBasis);
@@ -284,22 +299,25 @@ export async function generateForensicPdfBlob(
   }
 
   // 4. Media Retention & Custody Controls
-  drawSectionTitle("4. Media Retention Metadata Snapshot");
+  drawSectionTitle("4. Media Retention & Custody Policy");
   const ret = input.vault.retention;
   drawKeyValue("Retention Policy", retentionPolicyLabel(ret.policy));
   drawKeyValue(
     "Recorded expiry deadline",
     ret.expiresAt ? fmtTime(ret.expiresAt) : "No deadline recorded",
   );
-  drawKeyValue("Expiry enforcement", "No scheduled server-side expiry is configured or verified.");
+  drawKeyValue(
+    "Expiry enforcement",
+    "Policy and Legal Hold rules are enforced in PostgreSQL; scheduled automatic purge stays disabled unless explicitly enabled by the operator.",
+  );
   if (ret.legalHoldReason) {
     drawKeyValue("Legal Hold Reason", ret.legalHoldReason);
   }
   drawKeyValue(
     "Vault Media Artifact",
     ret.retainedMediaName
-      ? `${ret.retainedMediaName} (${formatNumber(ret.retainedMediaBytes / 1024, input.investigator.language, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} KB · Scan: ${ret.scanStatus})`
-      : "None retained in cloud storage (zero-egress local analysis only)",
+      ? `${ret.retainedMediaName} (${formatNumber(ret.retainedMediaBytes / 1024, input.investigator.language, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} KB · Structural check: ${ret.scanStatus})`
+      : "None retained in private PostgreSQL storage (browser-local analysis only)",
   );
   if (ret.retainedMediaSha256) {
     drawKeyValue("Retained SHA-256", ret.retainedMediaSha256);
@@ -307,7 +325,7 @@ export async function generateForensicPdfBlob(
   y += 8;
 
   // 5. Review Decisions
-  drawSectionTitle("5. Stored Review Decision Snapshot (Unverified)");
+  drawSectionTitle("5. Human Review Decisions (PostgreSQL Record)");
   if (input.vault.decisions.length > 0) {
     for (const dec of input.vault.decisions.slice(0, 8)) {
       ensureSpace(44);
@@ -323,7 +341,7 @@ export async function generateForensicPdfBlob(
       doc.setFont("helvetica", "normal");
       doc.setTextColor(71, 85, 105);
       doc.text(
-        `Reviewer: ${dec.reviewerName} (${reviewerRole ? getRoleMeta(reviewerRole).label : "Unknown role (unverified)"}) · ${fmtTime(dec.createdAt)}`,
+        `Reviewer: ${dec.reviewerName} (${reviewerRole ? getRoleMeta(reviewerRole).label : "Unknown role"}) · ${fmtTime(dec.createdAt)}`,
         margin,
         y,
       );
@@ -336,12 +354,12 @@ export async function generateForensicPdfBlob(
       }
     }
   } else {
-    drawKeyValue("Review Decisions", "No entries in the current unverified Storage snapshot.");
+    drawKeyValue("Review Decisions", "No review decisions recorded for this case yet.");
   }
   y += 8;
 
   // 6. Audit Log Trail
-  drawSectionTitle("6. Stored Activity Snapshot (Unverified)");
+  drawSectionTitle("6. Append-Only Audit Log (PostgreSQL)");
   if (input.vault.auditTrail.length > 0) {
     for (const entry of input.vault.auditTrail.slice(0, 12)) {
       ensureSpace(26);
@@ -351,7 +369,7 @@ export async function generateForensicPdfBlob(
           ? "System"
           : actorRole
             ? getRoleMeta(actorRole).label
-            : "Unknown role (unverified)";
+            : "Unknown role";
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8.5);
       doc.setTextColor(51, 65, 85);
@@ -368,10 +386,7 @@ export async function generateForensicPdfBlob(
       y += lines.length * 11 + 4;
     }
   } else {
-    drawKeyValue(
-      "Activity records",
-      "Case create/update events are stored separately in Postgres case_audit_events. Deployed Cloud policies were not verified.",
-    );
+    drawKeyValue("Activity records", "No audit events recorded for this case yet.");
   }
 
   // Footer on every page
@@ -384,7 +399,7 @@ export async function generateForensicPdfBlob(
     doc.setFontSize(8);
     doc.setTextColor(100, 116, 139);
     doc.text(
-      "Exploratory measurements only · Human judgment remains authoritative · No chain-of-custody guarantee",
+      "Exploratory measurements are INCONCLUSIVE · Review & audit records are PostgreSQL-persisted · Human judgment remains authoritative",
       margin,
       pageHeight - 22,
     );

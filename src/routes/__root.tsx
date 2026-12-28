@@ -26,7 +26,8 @@ const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('meetshiel
 function fallbackTitleForPathname(pathname: string): string {
   const clean = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
   if (clean === "/") return "MeetShield";
-  if (clean === "/auth") return "Login | MeetShield";
+  if (clean === "/auth" || clean === "/login") return "Login | MeetShield";
+  if (clean === "/signup") return "Sign Up | MeetShield";
   if (clean === "/auth/callback") return "Sign In | MeetShield";
   if (clean === "/forgot-password") return "Forgot Password | MeetShield";
   if (clean === "/reset-password") return "Reset Password | MeetShield";
@@ -53,10 +54,10 @@ function NotFoundComponent() {
         <p className="mt-5 font-mono text-xs uppercase tracking-widest text-muted-foreground">
           Error 404
         </p>
-        <h1 className="mt-2 text-2xl font-semibold text-foreground">Record or page not found</h1>
+        <h1 className="mt-2 text-2xl font-semibold text-foreground">Page not found</h1>
         <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          The page or case record you requested does not exist, has been purged under retention
-          policy, or requires authorization.
+          The page you requested does not exist or may have moved. Check the address or return to
+          the home page or workspace.
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-3">
           <Link

@@ -46,7 +46,11 @@ import type { EvidenceBundle } from "@/lib/forensic/evidence-schema";
 import type { RppgAcquisitionResult } from "@/lib/forensic/rppg-observation";
 import type { RppgProcessingResult } from "@/lib/forensic/rppg-processing";
 import type { FaceSamplingResult } from "@/lib/forensic/face-observation";
-import type { SavedEvidenceSummary } from "@/lib/vault-storage";
+import type {
+  SavedEvidenceMetadataRecord,
+  SavedEvidenceSummary,
+  SavedReportHistoryItem,
+} from "@/lib/vault-storage";
 import { formatNumber, formatTimestamp, type SupportedLanguage } from "@/lib/preferences";
 import { hasPermission, type UserRole } from "@/lib/rbac";
 const WORKFLOW_PERSISTENCE_BLOCKED_MESSAGE =
@@ -78,8 +82,15 @@ const STAGE_ORDER: readonly ForensicProgressStage[] = [
 ];
 
 export function ForensicAnalyzerPanel({
+  caseId,
+  caseReference,
   savedReport,
   savedEvidenceSummary = null,
+  savedEvidenceRecords = [],
+  reportHistory = [],
+  selectedReportId = null,
+  onSelectReport,
+  onRecordJsonExport,
   legacyReportNeedsReview,
   role,
   language,
@@ -89,8 +100,17 @@ export function ForensicAnalyzerPanel({
   onSelectedLocalFile,
   onSessionAnalysisChange,
 }: {
+  caseId?: string | undefined;
+  caseReference?: string | undefined;
   savedReport: ForensicAnalysisReport | null;
   savedEvidenceSummary?: SavedEvidenceSummary | null;
+  savedEvidenceRecords?: SavedEvidenceMetadataRecord[] | undefined;
+  reportHistory?: SavedReportHistoryItem[] | undefined;
+  selectedReportId?: string | null | undefined;
+  onSelectReport?: ((reportId: string) => void) | undefined;
+  onRecordJsonExport?:
+    | ((params: { reportId?: string | undefined; sha256?: string | undefined }) => Promise<void>)
+    | undefined;
   legacyReportNeedsReview: boolean;
   role: UserRole;
   language: SupportedLanguage;
@@ -744,12 +764,20 @@ export function ForensicAnalyzerPanel({
               <p className="mt-2 font-mono text-2xl font-semibold tabular-nums">
                 {displayReport.measurements.sampledAudioDynamicRangeDb === null
                   ? "N/A"
-                  : `${displayReport.measurements.sampledAudioDynamicRangeDb} dB`}
+                  : displayReport.measurements.sampledAudioDynamicRangeDb === 0 &&
+                      displayReport.quality.audio.silentWindowFraction === 1
+                    ? "0 dB (silent)"
+                    : `${displayReport.measurements.sampledAudioDynamicRangeDb} dB`}
               </p>
               <p className="mt-2 text-xs text-muted-foreground">
-                {text(
-                  "Approximate max-to-min RMS ratio where audio decoding was available; not SNR.",
-                )}
+                {displayReport.measurements.sampledAudioDynamicRangeDb === 0 &&
+                displayReport.quality.audio.silentWindowFraction === 1
+                  ? language === "es"
+                    ? "Todas las ventanas muestreadas estuvieron en silencio / amplitud constante."
+                    : "All sampled audio windows were near zero (pure silence / constant amplitude)."
+                  : text(
+                      "Approximate max-to-min RMS ratio where audio decoding was available; not SNR.",
+                    )}
               </p>
             </div>
           </div>
@@ -845,6 +873,7 @@ export function ForensicAnalyzerPanel({
           <CaseAnalysisResultsSummary
             report={displayReport}
             evidenceBundle={faceEvidenceBundle}
+            savedEvidenceSummary={!activeReport ? savedEvidenceSummary : null}
             faceSampling={faceSampling}
             rppgAcquisition={rppgAcquisition}
             rppgProcessing={rppgProcessing}
@@ -1104,9 +1133,94 @@ export function ForensicAnalyzerPanel({
         </div>
       )}
 
+      {reportHistory.length > 0 && onSelectReport && (
+        <section
+          aria-label={
+            language === "es" ? "Historial de informes guardados" : "Saved report history"
+          }
+          className="rounded-xl border border-border bg-card p-4 sm:p-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="font-mono text-[10px] uppercase text-primary">
+                {language === "es" ? "Historial persistido" : "PostgreSQL report history"}
+              </p>
+              <h3 className="mt-0.5 text-sm font-semibold">
+                {language === "es"
+                  ? `${reportHistory.length} informe(s) guardado(s) en este expediente`
+                  : `${reportHistory.length} saved report(s) for this case`}
+              </h3>
+            </div>
+            <Badge variant="outline" className="font-mono text-[10px] uppercase">
+              {selectedReportId
+                ? reportHistory.find((r) => r.reportId === selectedReportId)?.isLatest
+                  ? "Latest"
+                  : "Historical"
+                : "Latest"}
+            </Badge>
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {reportHistory.map((item) => {
+              const isSelected = (selectedReportId ?? reportHistory[0]?.reportId) === item.reportId;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveReport(null);
+                    setFaceEvidenceBundle(null);
+                    onSelectReport(item.reportId);
+                  }}
+                  className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
+                    isSelected
+                      ? "border-primary bg-primary/10 text-foreground"
+                      : "border-border bg-muted/20 text-muted-foreground hover:bg-muted/40 hover:text-foreground"
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono font-semibold text-foreground">{item.reportId}</span>
+                    <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[9px] uppercase">
+                      {item.isLatest ? "Latest" : "Historical"}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 max-w-[220px] truncate">{item.fileName}</p>
+                  <p className="mt-0.5 font-mono text-[10px] text-muted-foreground">
+                    {formatTimestamp(item.analyzedAt, { language, timezone })}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       <Suspense fallback={<Skeleton className="h-48 w-full rounded-xl" aria-busy="true" />}>
         <EvidenceReviewPanel
           bundle={faceEvidenceBundle}
+          savedEvidenceSummary={!activeReport ? savedEvidenceSummary : null}
+          savedEvidenceRecords={!activeReport ? savedEvidenceRecords : []}
+          exportContext={
+            displayReport
+              ? {
+                  caseId,
+                  caseReference,
+                  reportId: displayReport.reportId,
+                  fileName: displayReport.fileName,
+                  sha256: displayReport.sha256,
+                  outcome: displayReport.interpretation.outcome,
+                  analyzedAt: displayReport.analyzedAt,
+                }
+              : undefined
+          }
+          onExportAudit={
+            displayReport && onRecordJsonExport
+              ? () =>
+                  onRecordJsonExport({
+                    reportId: displayReport.reportId,
+                    sha256: displayReport.sha256,
+                  })
+              : undefined
+          }
           faceSampling={faceSampling}
           rppgAcquisition={rppgAcquisition}
           rppgProcessing={rppgProcessing}

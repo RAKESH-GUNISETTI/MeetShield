@@ -21,11 +21,13 @@ import type { FaceSamplingResult } from "@/lib/forensic/face-observation";
 import type { RppgAcquisitionResult } from "@/lib/forensic/rppg-observation";
 import type { RppgProcessingResult } from "@/lib/forensic/rppg-processing";
 import type { SupportedLanguage } from "@/lib/preferences";
+import type { SavedEvidenceSummary } from "@/lib/vault-storage";
 import { workspaceText, type WorkspaceCopyKey } from "@/lib/workspace-copy";
 
 type Props = {
   report: ForensicAnalysisReport;
   evidenceBundle: EvidenceBundle | null;
+  savedEvidenceSummary?: SavedEvidenceSummary | null | undefined;
   faceSampling: FaceSamplingResult | null;
   rppgAcquisition: RppgAcquisitionResult | null;
   rppgProcessing: RppgProcessingResult | null;
@@ -39,6 +41,7 @@ function statusCount(bundle: EvidenceBundle | null, status: string): number {
 export function CaseAnalysisResultsSummary({
   report,
   evidenceBundle,
+  savedEvidenceSummary = null,
   faceSampling,
   rppgAcquisition,
   rppgProcessing,
@@ -46,14 +49,32 @@ export function CaseAnalysisResultsSummary({
 }: Props) {
   const text = (key: WorkspaceCopyKey, values?: Record<string, string | number>) =>
     workspaceText(language, key, values);
-  const evidenceCount = evidenceBundle?.evidence.length ?? 0;
-  const availableCount = statusCount(evidenceBundle, "AVAILABLE");
-  const insufficientCount = statusCount(evidenceBundle, "INSUFFICIENT_QUALITY");
-  const unavailableCount = statusCount(evidenceBundle, "UNAVAILABLE");
-  const inconclusiveCount = statusCount(evidenceBundle, "INCONCLUSIVE");
-  const faceCoverage = faceSampling?.quality.faceVisibleSampleFraction;
+  const usingPersistedSummary = !evidenceBundle && savedEvidenceSummary !== null;
+  const evidenceCount = evidenceBundle
+    ? evidenceBundle.evidence.length
+    : (savedEvidenceSummary?.totalRecords ?? 0);
+  const availableCount = evidenceBundle
+    ? statusCount(evidenceBundle, "AVAILABLE")
+    : (savedEvidenceSummary?.availableCount ?? 0);
+  const insufficientCount = evidenceBundle
+    ? statusCount(evidenceBundle, "INSUFFICIENT_QUALITY")
+    : (savedEvidenceSummary?.insufficientQualityCount ?? 0);
+  const unavailableCount = evidenceBundle
+    ? statusCount(evidenceBundle, "UNAVAILABLE")
+    : (savedEvidenceSummary?.unavailableCount ?? 0);
+  const inconclusiveCount = evidenceBundle
+    ? statusCount(evidenceBundle, "INCONCLUSIVE")
+    : (savedEvidenceSummary?.inconclusiveCount ?? 0);
+  const faceCoverage =
+    faceSampling?.quality.faceVisibleSampleFraction ??
+    savedEvidenceSummary?.faceVisibleSampleFraction ??
+    null;
   const audioAvailable = report.mediaSpecs.hasAudio;
-  const rppgStatus = rppgProcessing?.status ?? rppgAcquisition?.quality.status ?? "UNAVAILABLE";
+  const rppgStatus =
+    rppgProcessing?.status ??
+    rppgAcquisition?.quality.status ??
+    savedEvidenceSummary?.rppgStatus ??
+    "UNAVAILABLE";
   const spectrumData = useMemo(
     () =>
       rppgProcessing?.spectrum
@@ -131,7 +152,9 @@ export function CaseAnalysisResultsSummary({
               : `${(faceCoverage * 100).toFixed(1)}%`}
           </p>
           <p className="mt-1 text-xs leading-5 text-muted-foreground">
-            {faceSampling
+            {faceSampling ||
+            (savedEvidenceSummary?.faceVisibleSampleFraction !== undefined &&
+              savedEvidenceSummary?.faceVisibleSampleFraction !== null)
               ? text("Visible-face sample fraction. Geometry is technical, not identity evidence.")
               : text("Face evidence was not produced for this analysis.")}
           </p>
@@ -417,7 +440,13 @@ export function CaseAnalysisResultsSummary({
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-lg border border-border px-3 py-2 text-xs">
-          <span className="text-muted-foreground">{text("Evidence records")}</span>
+          <span className="text-muted-foreground">
+            {usingPersistedSummary
+              ? language === "es"
+                ? "Registros persistidos"
+                : "Evidence records (saved)"
+              : text("Evidence records")}
+          </span>
           <strong className="mt-1 block font-mono text-base">{evidenceCount}</strong>
         </div>
         <div className="rounded-lg border border-border px-3 py-2 text-xs">

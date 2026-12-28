@@ -43,6 +43,22 @@ export async function saveForensicReportMetadata(
     parsedBundle = EvidenceBundleSchema.parse(params.evidenceBundle);
   }
 
+  const faceCoverageRec = parsedBundle?.evidence.find(
+    (e) =>
+      e.branch === "FACE_MOTION" &&
+      (e.measurement.metric === "face_visible_sample_fraction" ||
+        e.id === "face-visible-sample-fraction"),
+  );
+  const faceVisibleSampleFraction =
+    typeof faceCoverageRec?.measurement.value === "number"
+      ? faceCoverageRec.measurement.value
+      : null;
+  const rppgRec = parsedBundle?.evidence.find(
+    (e) =>
+      e.branch === "RPPG" &&
+      (e.category === "rppg_processing_summary" || e.category === "rppg_acquisition_summary"),
+  );
+
   const evidenceSummary: Record<string, string | number | boolean | null> = parsedBundle
     ? {
         schemaVersion: parsedBundle.schemaVersion,
@@ -54,8 +70,15 @@ export async function saveForensicReportMetadata(
         ).length,
         inconclusiveCount: parsedBundle.evidence.filter((e) => e.status === "INCONCLUSIVE").length,
         ruleTracesCount: parsedBundle.ruleTraces.length,
+        persistedRecordCount: Math.min(250, parsedBundle.evidence.length),
+        faceVisibleSampleFraction,
+        rppgStatus: rppgRec?.status ?? null,
+        rppgReason: rppgRec?.explanation.summary?.slice(0, 400) ?? null,
+        silentWindowFraction: parsedReport.quality.audio.silentWindowFraction,
       }
-    : {};
+    : {
+        silentWindowFraction: parsedReport.quality.audio.silentWindowFraction,
+      };
 
   return withAuthenticatedTransaction(
     { userId: ctx.userId, role: ctx.role },

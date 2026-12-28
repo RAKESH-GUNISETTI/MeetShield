@@ -868,14 +868,21 @@ test.describe("browser workflows with PostgreSQL and Better Auth", () => {
       page.waitForEvent("download"),
       page.getByRole("button", { name: "Export metadata JSON" }).click(),
     ]);
-    expect(metadataDownload.suggestedFilename()).toBe(
-      "meetshield-evidence-bundle-meetshield-evidence-v1.json",
+    expect(metadataDownload.suggestedFilename()).toMatch(
+      /^meetshield-evidence-bundle-FR-[0-9A-F]{8}\.json$/,
     );
     const metadataPath = await metadataDownload.path();
     if (!metadataPath) throw new Error("The metadata JSON download did not produce a file.");
     const metadataJson = await readFile(metadataPath, "utf8");
     expect(metadataJson.length).toBeGreaterThan(0);
-    const metadataBundle = JSON.parse(metadataJson) as EvidenceBundle;
+    const metadataBundle = JSON.parse(metadataJson) as EvidenceBundle & {
+      exportSchemaVersion?: string;
+      caseContext?: { caseId?: string | null; reportId?: string | null; sha256?: string | null };
+    };
+    expect(metadataBundle.exportSchemaVersion).toBe("meetshield-evidence-export-v1");
+    expect(metadataBundle.caseContext?.caseId).toBe(FIXTURE_CASE_ID);
+    expect(metadataBundle.caseContext?.reportId).toMatch(/^FR-[0-9A-F]{8}$/);
+    expect(metadataBundle.caseContext?.sha256).toMatch(/^[0-9a-f]{64}$/);
     const frameEvidence = metadataBundle.evidence.filter(
       (record) => record.category === "rppg_acquisition_observation",
     );
@@ -900,7 +907,7 @@ test.describe("browser workflows with PostgreSQL and Better Auth", () => {
     const exportButton = page.getByRole("button", { name: "Export Case Summary" });
     await exportButton.click();
     const pdfDialog = page.getByRole("dialog", { name: "Case Summary PDF Preview" });
-    await expect(pdfDialog).toContainText("Browser-session only (not persisted)");
+    await expect(pdfDialog).toContainText("Browser-session only (not yet saved)");
     await page.keyboard.press("Escape");
     await expect(pdfDialog).not.toBeVisible();
 
@@ -2089,7 +2096,7 @@ test.describe("browser workflows with PostgreSQL and Better Auth", () => {
       await page.setViewportSize({ width: 320, height: 740 });
 
       await expect(page.locator("html")).toHaveAttribute("lang", locale.language);
-      await expect(page).toHaveTitle(`${locale.title} | MeetShield`);
+      await expect(page).toHaveTitle("Synthetic investigation 01 | MeetShield");
       await expect(page.getByRole("heading", { name: "Synthetic investigation 01" })).toBeVisible();
       await expect(page.getByRole("tab", { name: locale.forensicTab })).toBeVisible();
       await expect(page.getByRole("heading", { name: locale.evidenceHeading })).toBeVisible({

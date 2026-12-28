@@ -30,6 +30,7 @@ export const Route = createFileRoute("/api/health")({
                 process.env["NODE_ENV"] !== "production",
               googleOAuthConfigured: isGoogleOAuthConfigured(),
               emailRecoveryConfigured: isEmailTransportConfigured(),
+              emailVerificationConfigured: isEmailTransportConfigured(),
               storageBackend: "postgres_bytea",
               storageConfigured: true,
               maxArtifactBytes: getMaxPgArtifactBytes(),

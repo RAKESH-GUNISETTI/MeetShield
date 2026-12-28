@@ -40,7 +40,7 @@ export const Route = createFileRoute("/_authenticated/retention")({
       { title: "Evidence Vault | MeetShield" },
       {
         name: "description",
-        content: "Review legacy retention metadata and private storage usage.",
+        content: "Review PostgreSQL-backed retention policies and private artifact storage.",
       },
     ],
   }),
@@ -183,7 +183,9 @@ function RetentionConsolePage() {
       <section className="grid gap-4 sm:grid-cols-3">
         <div className="min-w-0 rounded-xl border border-border bg-card p-4 sm:p-5">
           <p className="font-mono text-[10px] uppercase text-muted-foreground">
-            {text("Referenced Media Size (this page, unverified)")}
+            {language === "es"
+              ? "Tamaño de artefactos retenidos (esta página)"
+              : "Retained Artifact Size (this page)"}
           </p>
           <p className="mt-2 font-mono text-2xl font-semibold tabular-nums">
             {formatNumber(totalBytes / (1024 * 1024), language, {
@@ -193,41 +195,41 @@ function RetentionConsolePage() {
             MB
           </p>
           <p className="mt-3 text-xs text-muted-foreground">
-            {text(
-              "Sum of legacy manifest sizes across the {loaded} loaded cases ({matching} matching); not a measurement of actual bucket usage.",
-              {
-                loaded: formatNumber(rows.length, language),
-                matching: formatNumber(casePage.count, language),
-              },
-            )}
+            {language === "es"
+              ? `Total en ${formatNumber(rows.length, language)} expedientes cargados (${formatNumber(casePage.count, language)} coincidentes) en public.media_artifact_blobs.`
+              : `Sum across the ${formatNumber(rows.length, language)} loaded cases (${formatNumber(casePage.count, language)} matching) in PostgreSQL private storage (10 MiB cap per artifact).`}
           </p>
         </div>
 
         <div className="min-w-0 rounded-xl border border-border bg-card p-4 sm:p-5">
           <p className="font-mono text-[10px] uppercase text-muted-foreground">
-            {text("Legacy Media References (this page)")}
+            {language === "es"
+              ? "Artefactos retenidos (esta página)"
+              : "Retained Artifacts (this page)"}
           </p>
           <p className="mt-2 font-mono text-2xl font-semibold tabular-nums">
             {formatNumber(retainedCount, language)}
           </p>
           <p className="mt-3 text-xs text-muted-foreground">
-            {text(
-              "Counts come from owner-editable Storage metadata and are not independently verified.",
-            )}
+            {language === "es"
+              ? "Artefactos verificados con SHA-256 almacenados bajo FORCE RLS."
+              : "SHA-256 verified artifacts stored in PostgreSQL under owner-scoped FORCE RLS."}
           </p>
         </div>
 
         <div className="min-w-0 rounded-xl border border-border bg-card p-4 sm:p-5">
           <p className="font-mono text-[10px] uppercase text-muted-foreground">
-            {text("Legacy Legal Hold Labels (this page)")}
+            {language === "es"
+              ? "Retenciones legales activas (esta página)"
+              : "Active Legal Holds (this page)"}
           </p>
           <p className="mt-2 font-mono text-2xl font-semibold tabular-nums">
             {formatNumber(legalHoldCount, language)}
           </p>
           <p className="mt-3 text-xs text-muted-foreground">
-            {text(
-              "Legacy expiry deadlines are informational only; no scheduled deletion is active.",
-            )}
+            {language === "es"
+              ? "Los expedientes con retención legal bloquean la purga manual y automática."
+              : "Legal Hold blocks both manual and scheduled purge workflows. Auto-expiry stays disabled by default."}
           </p>
         </div>
       </section>
@@ -354,7 +356,7 @@ function RetentionConsolePage() {
                           minimumFractionDigits: 1,
                           maximumFractionDigits: 1,
                         })}{" "}
-                        {text("KB · legacy status")}
+                        {language === "es" ? "KB · retenido" : "KB · retained"}
                       </Badge>
                       <Button
                         type="button"
@@ -372,7 +374,7 @@ function RetentionConsolePage() {
                       variant="outline"
                       className="font-mono text-[10px] text-muted-foreground"
                     >
-                      {text("No reference in snapshot")}
+                      {language === "es" ? "Sin artefacto retenido" : "No retained artifact"}
                     </Badge>
                   )}
                   <Button asChild variant="outline" size="sm">

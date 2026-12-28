@@ -6,6 +6,7 @@ import {
   pgGetCaseVaultServerFn,
   pgLoadWorkspaceVaultInventoryServerFn,
   pgPurgeRetainedMediaServerFn,
+  pgRecordReportExportServerFn,
   pgRecordReviewDecisionServerFn,
   pgRetainExplicitMediaServerFn,
   pgSaveForensicReportServerFn,
@@ -45,13 +46,19 @@ export type CaseRetentionState = {
 };
 
 export type VaultAuditAction =
+  | "case.created"
+  | "case.updated"
   | "forensic.analyzed"
   | "retention.updated"
   | "media.retained"
   | "media.purged"
   | "media.auto_expired"
   | "review.decided"
-  | "report.exported";
+  | "report.exported"
+  | "challenge.captured"
+  | "user.role_assigned"
+  | "storage.consistency_checked"
+  | (string & {});
 
 export type VaultAuditEntry = {
   id: string;
@@ -72,12 +79,48 @@ export type SavedEvidenceSummary = {
   insufficientQualityCount: number;
   inconclusiveCount: number;
   ruleTracesCount: number;
+  persistedRecordCount?: number | undefined;
+  faceVisibleSampleFraction?: number | null | undefined;
+  rppgStatus?: string | null | undefined;
+  rppgReason?: string | null | undefined;
+  silentWindowFraction?: number | null | undefined;
+};
+
+export type SavedEvidenceMetadataRecord = {
+  id: string;
+  schemaVersion: string;
+  branch: string;
+  category: string;
+  status: string;
+  qualityStatus: string;
+  methodId: string;
+  methodVersion: string;
+  evaluationStatus: string;
+  startSec: number | null;
+  endSec: number | null;
+  summary: string;
+  metadata: Record<string, string | number | boolean | null>;
+};
+
+export type SavedReportHistoryItem = {
+  id: string;
+  reportId: string;
+  fileName: string;
+  sha256: string;
+  outcome: "INCONCLUSIVE";
+  analyzedAt: string;
+  createdAt: string;
+  isLatest: boolean;
+  evidenceSummary: SavedEvidenceSummary | null;
 };
 
 export type CaseVaultBundle = {
   forensicReport: ForensicAnalysisReport | null;
   legacyForensicReport: boolean;
   savedEvidenceSummary?: SavedEvidenceSummary | null | undefined;
+  savedEvidenceRecords?: SavedEvidenceMetadataRecord[] | undefined;
+  reportHistory?: SavedReportHistoryItem[] | undefined;
+  selectedReportId?: string | null | undefined;
   retention: CaseRetentionState;
   decisions: ReviewDecisionRecord[];
   auditTrail: VaultAuditEntry[];
@@ -116,15 +159,36 @@ export function retentionPolicyLabel(policy: RetentionPolicy): string {
 export async function loadCaseVaultBundle(
   _userId: string,
   caseId: string,
+  reportId?: string | null,
 ): Promise<CaseVaultBundle> {
-  return pgGetCaseVaultServerFn({ data: { caseId } });
+  return pgGetCaseVaultServerFn({
+    data: { caseId, ...(reportId ? { reportId } : {}) },
+  });
 }
 
-export function caseVaultQueryOptions(userId: string, caseId: string) {
+export function caseVaultQueryOptions(userId: string, caseId: string, reportId?: string | null) {
   return queryOptions({
-    queryKey: ["meetshield", "case-vault", userId, caseId],
+    queryKey: reportId
+      ? ["meetshield", "case-vault", userId, caseId, reportId]
+      : ["meetshield", "case-vault", userId, caseId],
     staleTime: 60_000,
-    queryFn: () => loadCaseVaultBundle(userId, caseId),
+    queryFn: () => loadCaseVaultBundle(userId, caseId, reportId),
+  });
+}
+
+export async function recordReportExportInVault(params: {
+  caseId: string;
+  format: "PDF" | "JSON";
+  reportId?: string | null | undefined;
+  sha256?: string | null | undefined;
+}) {
+  return pgRecordReportExportServerFn({
+    data: {
+      caseId: params.caseId,
+      format: params.format,
+      reportId: params.reportId ?? undefined,
+      sha256: params.sha256 ?? undefined,
+    },
   });
 }
 

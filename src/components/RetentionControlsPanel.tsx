@@ -77,6 +77,8 @@ export function RetentionControlsPanel({
   const canManageRetention = hasPermission(role, "retention:manage");
   const canRetainMedia = hasPermission(role, "media:retain");
   const canDeleteMedia = hasPermission(role, "media:delete");
+  const isZeroRetention = retention.policy === "ZERO_RETENTION";
+  const retainAllowed = canRetainMedia && relationalWritesAvailable && !isZeroRetention;
   const text = (key: WorkspaceCopyKey, values?: Record<string, string | number>) =>
     workspaceText(language, key, values);
 
@@ -115,6 +117,18 @@ export function RetentionControlsPanel({
     }
     if (!canRetainMedia) {
       toast.error(text("Your role cannot retain media in cloud storage."));
+      return;
+    }
+    if (isZeroRetention) {
+      toast.error(
+        canManageRetention
+          ? language === "es"
+            ? "La política de retención cero está activa; cambia la política antes de retener artefactos."
+            : "Zero-Retention policy is active; switch policy away from ZERO_RETENTION before retaining artifacts."
+          : language === "es"
+            ? "La política de retención cero está activa. Un Revisor, Investigador Principal o Administrador debe cambiar la política antes de retener artefactos."
+            : "Zero-Retention is active. A Reviewer, Lead Investigator, or Administrator must change the retention policy before artifacts can be retained.",
+      );
       return;
     }
     setUploadingMedia(true);
@@ -415,12 +429,27 @@ export function RetentionControlsPanel({
                     )}
               </p>
 
+              {relationalWritesAvailable && isZeroRetention && (
+                <p
+                  role="note"
+                  className="rounded-md border border-chart-2/35 bg-chart-2/10 p-3 text-xs leading-5 text-foreground"
+                >
+                  {canManageRetention
+                    ? language === "es"
+                      ? "La política de retención cero está activa. Selecciona una política con plazo o Retención Legal y aplícala antes de retener archivos."
+                      : "Zero-Retention is active. Select a timed policy or Legal Hold and click Apply retention policy before retaining artifacts."
+                    : language === "es"
+                      ? "La retención de archivos está bloqueada mientras la política sea Retención Cero. Tu rol no permite cambiar políticas de retención; solicita a un Revisor, Investigador Principal o Administrador que la actualice."
+                      : "Artifact retention is disabled while Zero-Retention is active. Your role cannot modify retention policies; ask a Reviewer, Lead Investigator, or Administrator to switch the policy before retaining files."}
+                </p>
+              )}
+
               <div className="flex flex-wrap gap-2 pt-1">
                 {lastAnalyzedFile && (
                   <Button
                     type="button"
                     size="sm"
-                    disabled={!canRetainMedia || !relationalWritesAvailable || uploadingMedia}
+                    disabled={!retainAllowed || uploadingMedia}
                     onClick={() => void handleUploadToVault(lastAnalyzedFile)}
                   >
                     <UploadCloud className="size-4" aria-hidden="true" />
@@ -431,7 +460,7 @@ export function RetentionControlsPanel({
                 )}
                 <label
                   className={`inline-flex items-center gap-2 rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium ${
-                    canRetainMedia && relationalWritesAvailable
+                    retainAllowed
                       ? "cursor-pointer hover:bg-accent"
                       : "cursor-not-allowed opacity-50"
                   }`}
@@ -444,7 +473,7 @@ export function RetentionControlsPanel({
                     type="file"
                     accept="video/mp4,video/webm,video/quicktime,audio/wav,audio/mpeg,audio/webm"
                     className="sr-only"
-                    disabled={!canRetainMedia || !relationalWritesAvailable || uploadingMedia}
+                    disabled={!retainAllowed || uploadingMedia}
                     onChange={(event) => void handleFileSelect(event)}
                   />
                 </label>

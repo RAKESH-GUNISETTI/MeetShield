@@ -127,7 +127,7 @@ describe("Vercel serverless compatibility & PostgreSQL defaults", () => {
     expect(isServerlessRuntime()).toBe(true);
     expect(getPoolDiagnostics()).toMatchObject({
       serverlessMode: true,
-      maxConnections: 1,
+      maxConnections: 2,
       idleTimeoutMs: 5_000,
       sslMode: "verify-full",
     });

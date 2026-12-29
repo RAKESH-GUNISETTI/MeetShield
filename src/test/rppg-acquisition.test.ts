@@ -6,7 +6,12 @@ import {
   buildChronologicalReviewTimeline,
   deriveEvidenceOverview,
 } from "@/lib/forensic/evidence-review";
-import { acquireRppgObservations } from "@/lib/forensic/rppg-acquisition";
+import {
+  acquireRppgObservations,
+  createSoftwareRppgSession,
+  RPPG_EXTRACTION_HEIGHT,
+  RPPG_EXTRACTION_WIDTH,
+} from "@/lib/forensic/rppg-acquisition";
 import { createRppgEvidenceBundle } from "@/lib/forensic/rppg-evidence-adapter";
 import {
   RPPG_ACQUISITION_CONFIG_VERSION,
@@ -580,6 +585,98 @@ describe("rPPG optical acquisition foundation", () => {
     for (const bitmap of bitmaps) {
       expect(bitmap.close).toHaveBeenCalledOnce();
     }
+    expect(canvas.width).toBe(0);
+    expect(canvas.height).toBe(0);
+  });
+
+  it("streams software-decoded frames through createSoftwareRppgSession without returning PROCESSING_UNAVAILABLE", async () => {
+    const pixelData = new Uint8ClampedArray(RPPG_EXTRACTION_WIDTH * RPPG_EXTRACTION_HEIGHT * 4);
+    for (let i = 0; i < pixelData.length; i += 4) {
+      pixelData[i] = 175;
+      pixelData[i + 1] = 128;
+      pixelData[i + 2] = 108;
+      pixelData[i + 3] = 255;
+    }
+    const bitmaps: Array<{ close: ReturnType<typeof vi.fn> }> = [];
+    const context = {
+      putImageData: vi.fn(),
+      getImageData: vi.fn((_x: number, _y: number, width: number, height: number) => ({
+        data: new Uint8ClampedArray(width * height * 4).fill(140),
+      })),
+    };
+    const canvas = {
+      width: 0,
+      height: 0,
+      getContext: () => context,
+    };
+    vi.stubGlobal("document", { createElement: vi.fn(() => canvas) });
+    vi.stubGlobal(
+      "ImageData",
+      class {
+        data: Uint8ClampedArray;
+        width: number;
+        height: number;
+        constructor(data: Uint8ClampedArray, width: number, height: number) {
+          this.data = data;
+          this.width = width;
+          this.height = height;
+        }
+      },
+    );
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(async () => {
+        const bitmap = { close: vi.fn() };
+        bitmaps.push(bitmap);
+        return bitmap;
+      }),
+    );
+
+    const faceSampler = new FaceSampler();
+    vi.spyOn(faceSampler, "getStatus").mockReturnValue("AVAILABLE");
+    vi.spyOn(faceSampler, "processFrame").mockImplementation(async (params) =>
+      faceFrame(params.captureSequence, params.actualTimestampSec ?? 0),
+    );
+
+    const session = createSoftwareRppgSession({
+      durationSec: 0.4,
+      faceSampler,
+      signal: undefined,
+    });
+    await session.processFrame({
+      captureSequence: 0,
+      requestedTimestampSec: 0,
+      actualTimestampSec: 0,
+      width: RPPG_EXTRACTION_WIDTH,
+      height: RPPG_EXTRACTION_HEIGHT,
+      rgba: pixelData,
+    });
+    await session.processFrame({
+      captureSequence: 1,
+      requestedTimestampSec: 0.1,
+      actualTimestampSec: 0.1,
+      width: RPPG_EXTRACTION_WIDTH,
+      height: RPPG_EXTRACTION_HEIGHT,
+      rgba: pixelData,
+    });
+    // Duplicate timestamp must be honestly rejected as invalid rather than silently dropped
+    await session.processFrame({
+      captureSequence: 2,
+      requestedTimestampSec: 0.2,
+      actualTimestampSec: 0.1,
+      width: RPPG_EXTRACTION_WIDTH,
+      height: RPPG_EXTRACTION_HEIGHT,
+      rgba: pixelData,
+    });
+
+    const result = session.finish();
+    expect(result.processorStatus).toBe("AVAILABLE");
+    expect(result.quality.status).not.toBe("PROCESSING_UNAVAILABLE");
+    expect(result.observations).toHaveLength(3);
+    expect(result.observations[2]?.valid).toBe(false);
+    expect(result.observations[2]?.reason).toContain("duplicated");
+    expect(bitmaps).toHaveLength(2);
+    for (const bitmap of bitmaps) expect(bitmap.close).toHaveBeenCalledOnce();
     expect(canvas.width).toBe(0);
     expect(canvas.height).toBe(0);
   });

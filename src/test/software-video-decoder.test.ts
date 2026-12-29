@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { convertLibavFrameToRgba } from "@/lib/forensic/software-video-decoder";
+import {
+  convertLibavFrameToRgba,
+  convertLibavFrameToScaledRgba,
+} from "@/lib/forensic/software-video-decoder";
 
 const PIX_FMTS = {
   yuv420p: 0,
@@ -94,5 +97,30 @@ describe("software-video-decoder YUV->RGBA conversion", () => {
         PIX_FMTS,
       ),
     ).toThrow("Unsupported software-decoded pixel format (999).");
+  });
+
+  it("downscales YUV420P frames directly onto a bounded RGBA buffer", () => {
+    // 4x4 TV-range frame: top half white (Y=235), bottom half black (Y=16)
+    const yPlane = new Uint8Array([
+      235, 235, 235, 235, 235, 235, 235, 235, 16, 16, 16, 16, 16, 16, 16, 16,
+    ]);
+    const uPlane = new Uint8Array([128, 128, 128, 128]);
+    const vPlane = new Uint8Array([128, 128, 128, 128]);
+    const data = new Uint8Array(yPlane.length + uPlane.length + vPlane.length);
+    data.set(yPlane, 0);
+    data.set(uPlane, yPlane.length);
+    data.set(vPlane, yPlane.length + uPlane.length);
+
+    const rgba = convertLibavFrameToScaledRgba(
+      { data, width: 4, height: 4, format: PIX_FMTS.yuv420p },
+      2,
+      2,
+      PIX_FMTS,
+    );
+
+    expect(rgba.length).toBe(2 * 2 * 4);
+    expect(rgba[0]).toBeGreaterThanOrEqual(254);
+    expect(rgba[8]).toBe(0);
+    expect(rgba[15]).toBe(255);
   });
 });

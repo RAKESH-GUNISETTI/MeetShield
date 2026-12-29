@@ -18,8 +18,11 @@ import {
 } from "@/lib/forensic/rppg-spatial-stability";
 import { abortError, seekVideoFrame, throwIfAborted } from "@/lib/forensic/shared-frame-sampling";
 
-const EXTRACTION_WIDTH = 320;
-const EXTRACTION_HEIGHT = 180;
+export const RPPG_EXTRACTION_WIDTH = 320;
+export const RPPG_EXTRACTION_HEIGHT = 180;
+
+const EXTRACTION_WIDTH = RPPG_EXTRACTION_WIDTH;
+const EXTRACTION_HEIGHT = RPPG_EXTRACTION_HEIGHT;
 
 function clamp(value: number, minimum: number, maximum: number): number {
   return Math.max(minimum, Math.min(maximum, value));
@@ -399,4 +402,291 @@ export async function acquireRppgObservations(params: {
         : [`Acquisition failed before completion: ${acquisitionFailureReason}`]),
     ],
   });
+}
+
+export type SoftwareRppgSession = {
+  processFrame(params: {
+    captureSequence: number;
+    requestedTimestampSec: number;
+    actualTimestampSec: number;
+    width: number;
+    height: number;
+    rgba: Uint8ClampedArray;
+  }): Promise<void>;
+  finish(
+    processorStatus?: "AVAILABLE" | "UNAVAILABLE" | "FAILED" | "CANCELLED",
+    extraLimitations?: string[],
+  ): RppgAcquisitionResult;
+  dispose(): void;
+};
+
+/**
+ * Streaming browser-local rPPG observation session for software-decoded frames (e.g., libav.js).
+ * Uses the exact same ROI pixel extraction, exposure/clipping checks, and spatial-stability
+ * accumulation as native HTMLVideoElement acquisition without retaining full video frame buffers.
+ */
+export function createSoftwareRppgSession(params: {
+  durationSec: number;
+  faceSampler: FaceSampler;
+  signal: AbortSignal | undefined;
+}): SoftwareRppgSession {
+  const observations: RppgChannelObservation[] = [];
+  const spatialAccumulator = new RppgSpatialStabilityAccumulator();
+  const seenTimestamps = new Set<number>();
+  let canvas: HTMLCanvasElement | null = null;
+  let context: CanvasRenderingContext2D | null = null;
+  let disposed = false;
+  let failureReason: string | null = null;
+
+  const ensureCanvas = (width: number, height: number): CanvasRenderingContext2D | null => {
+    if (disposed) return null;
+    if (!canvas) {
+      canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      context = canvas.getContext("2d", { willReadFrequently: true });
+    } else if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    return context;
+  };
+
+  return {
+    async processFrame(frame): Promise<void> {
+      throwIfAborted(params.signal);
+      if (params.faceSampler.getStatus() !== "AVAILABLE") return;
+
+      const ctx = ensureCanvas(frame.width, frame.height);
+      if (!ctx || !canvas) {
+        failureReason ??= "A browser 2D canvas context was unavailable for pixel extraction.";
+        return;
+      }
+
+      const duplicate =
+        !Number.isFinite(frame.actualTimestampSec) ||
+        frame.actualTimestampSec < 0 ||
+        frame.actualTimestampSec > params.durationSec ||
+        seenTimestamps.has(frame.actualTimestampSec);
+      if (duplicate) {
+        spatialAccumulator.recordFrame({
+          captureSequence: frame.captureSequence,
+          timestampSec: null,
+          faceObservation: null,
+          candidateRegions: [],
+          selectedRegion: null,
+        });
+        observations.push({
+          captureSequence: frame.captureSequence,
+          requestedTimestampSec: frame.requestedTimestampSec,
+          actualTimestampSec: null,
+          redMean: null,
+          greenMean: null,
+          blueMean: null,
+          usablePixelFraction: null,
+          luminanceMean: null,
+          saturationMean: null,
+          clippedPixelFraction: null,
+          roiKind: "FOREHEAD",
+          valid: false,
+          reason: "Decoded frame timestamp was invalid or duplicated.",
+        });
+        return;
+      }
+      seenTimestamps.add(frame.actualTimestampSec);
+
+      let bitmap: ImageBitmap | null = null;
+      try {
+        ctx.putImageData(
+          new ImageData(frame.rgba as ImageDataArray, frame.width, frame.height),
+          0,
+          0,
+        );
+        if (typeof createImageBitmap === "undefined") {
+          throw new Error("ImageBitmap is unavailable.");
+        }
+        bitmap = await createImageBitmap(canvas);
+        const faceObservation = await params.faceSampler.processFrame({
+          bitmap,
+          captureSequence: frame.captureSequence,
+          requestedTimestampSec: frame.requestedTimestampSec,
+          actualTimestampSec: frame.actualTimestampSec,
+          frameWidth: canvas.width,
+          frameHeight: canvas.height,
+        });
+        if (faceObservation.status !== "FACE_AVAILABLE") {
+          spatialAccumulator.recordFrame({
+            captureSequence: frame.captureSequence,
+            timestampSec: frame.actualTimestampSec,
+            faceObservation,
+            candidateRegions: [],
+            selectedRegion: null,
+          });
+          observations.push({
+            captureSequence: frame.captureSequence,
+            requestedTimestampSec: frame.requestedTimestampSec,
+            actualTimestampSec: frame.actualTimestampSec,
+            redMean: null,
+            greenMean: null,
+            blueMean: null,
+            usablePixelFraction: null,
+            luminanceMean: null,
+            saturationMean: null,
+            clippedPixelFraction: null,
+            roiKind: "FOREHEAD",
+            valid: false,
+            reason:
+              faceObservation.status === "MULTIPLE_FACES"
+                ? "Multiple faces were present; no subject was selected."
+                : faceObservation.status === "NO_FACE"
+                  ? "No face was detected in the frame."
+                  : "Face tracking was unavailable or unstable.",
+          });
+          return;
+        }
+
+        const extracted = extractRegion(ctx, canvas.width, canvas.height, faceObservation);
+        const selected = extracted?.selected ?? null;
+        const candidates: readonly RppgRegion[] = extracted?.candidates ?? [];
+        spatialAccumulator.recordFrame({
+          captureSequence: frame.captureSequence,
+          timestampSec: frame.actualTimestampSec,
+          faceObservation,
+          candidateRegions: candidates,
+          selectedRegion: selected?.kind ?? null,
+        });
+        if (!selected) {
+          observations.push({
+            captureSequence: frame.captureSequence,
+            requestedTimestampSec: frame.requestedTimestampSec,
+            actualTimestampSec: frame.actualTimestampSec,
+            redMean: null,
+            greenMean: null,
+            blueMean: null,
+            usablePixelFraction: null,
+            luminanceMean: null,
+            saturationMean: null,
+            clippedPixelFraction: null,
+            roiKind: "FOREHEAD",
+            valid: false,
+            reason: "No sufficiently large candidate skin region was available.",
+          });
+          return;
+        }
+
+        observations.push({
+          captureSequence: frame.captureSequence,
+          requestedTimestampSec: frame.requestedTimestampSec,
+          actualTimestampSec: frame.actualTimestampSec,
+          redMean: selected.redMean,
+          greenMean: selected.greenMean,
+          blueMean: selected.blueMean,
+          usablePixelFraction: selected.usablePixelFraction,
+          luminanceMean: selected.luminanceMean,
+          saturationMean: selected.saturationMean,
+          clippedPixelFraction: selected.clippedPixelFraction,
+          roiKind: selected.kind,
+          valid:
+            selected.usablePixelFraction >= 0.5 &&
+            selected.luminanceMean !== null &&
+            selected.luminanceMean >= 20 &&
+            selected.luminanceMean <= 235 &&
+            selected.clippedPixelFraction !== null &&
+            selected.clippedPixelFraction <= 0.05,
+          reason:
+            selected.usablePixelFraction < 0.5
+              ? "ROI usable-pixel coverage was below the minimum acquisition screen."
+              : selected.luminanceMean === null ||
+                  selected.luminanceMean < 20 ||
+                  selected.luminanceMean > 235
+                ? "ROI exposure was outside the acquisition screening range."
+                : selected.clippedPixelFraction !== null && selected.clippedPixelFraction > 0.05
+                  ? "ROI clipping exceeded the acquisition screening limit."
+                  : null,
+        });
+      } catch (error) {
+        throwIfAborted(params.signal);
+        spatialAccumulator.recordFrame({
+          captureSequence: frame.captureSequence,
+          timestampSec: frame.actualTimestampSec,
+          faceObservation: null,
+          candidateRegions: [],
+          selectedRegion: null,
+        });
+        observations.push({
+          captureSequence: frame.captureSequence,
+          requestedTimestampSec: frame.requestedTimestampSec,
+          actualTimestampSec: frame.actualTimestampSec,
+          redMean: null,
+          greenMean: null,
+          blueMean: null,
+          usablePixelFraction: null,
+          luminanceMean: null,
+          saturationMean: null,
+          clippedPixelFraction: null,
+          roiKind: "FOREHEAD",
+          valid: false,
+          reason:
+            error instanceof Error
+              ? `Frame acquisition failed: ${error.message}`
+              : "Frame acquisition failed.",
+        });
+      } finally {
+        bitmap?.close();
+      }
+    },
+    finish(overrideStatus, extraLimitations = []): RppgAcquisitionResult {
+      const samplerStatus = params.faceSampler.getStatus();
+      const effectiveStatus =
+        overrideStatus ??
+        (failureReason !== null
+          ? "FAILED"
+          : samplerStatus === "AVAILABLE"
+            ? "AVAILABLE"
+            : samplerStatus === "CANCELLED"
+              ? "CANCELLED"
+              : samplerStatus === "FAILED"
+                ? "FAILED"
+                : "UNAVAILABLE");
+      const quality = aggregateRppgObservations(observations, effectiveStatus);
+      const spatialStability = spatialAccumulator.finish(effectiveStatus);
+      this.dispose();
+      return RppgAcquisitionResultSchema.parse({
+        engineVersion: RPPG_ACQUISITION_ENGINE_VERSION,
+        configVersion: RPPG_ACQUISITION_CONFIG_VERSION,
+        processorStatus: effectiveStatus,
+        targetRateHz: RPPG_TARGET_RATE_HZ,
+        observations,
+        quality,
+        spatialStability,
+        limitations: [
+          "Acquisition provides exploratory RGB channel traces from browser-local libav.js software-decoded frames.",
+          "No heart-rate, pulse, SpO2, blood-pressure or physiological estimate was produced.",
+          "Quality screens are not scientifically validated and do not prove authenticity or identity.",
+          `The ${RPPG_TARGET_RATE_HZ} Hz target is nominal; only actual decoded frame timestamps are represented.`,
+          ...(effectiveStatus === "UNAVAILABLE"
+            ? [
+                params.faceSampler.getFailureReason() ??
+                  "The face/ROI processor was unavailable for rPPG acquisition.",
+              ]
+            : []),
+          ...(failureReason
+            ? [`Acquisition encountered an extraction error: ${failureReason}`]
+            : []),
+          ...extraLimitations,
+        ],
+      });
+    },
+    dispose(): void {
+      if (disposed) return;
+      disposed = true;
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+        canvas = null;
+        context = null;
+      }
+      spatialAccumulator.clear();
+    },
+  };
 }

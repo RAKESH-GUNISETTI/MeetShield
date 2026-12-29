@@ -23,6 +23,7 @@ dist-ssr
 test-results/
 playwright-report/
 blob-report/
+demo_recordings/
 
 # Wrangler / Cloudflare / Vercel
 .wrangler/

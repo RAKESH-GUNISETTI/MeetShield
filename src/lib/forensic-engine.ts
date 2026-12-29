@@ -40,12 +40,19 @@ import {
   type StreamTimelineMapping,
 } from "@/lib/forensic/source-clock";
 import { createSynchronizationEvidenceBundle } from "@/lib/forensic/source-clock-evidence-adapter";
-import { acquireRppgObservations } from "@/lib/forensic/rppg-acquisition";
+import {
+  acquireRppgObservations,
+  createSoftwareRppgSession,
+  RPPG_EXTRACTION_HEIGHT,
+  RPPG_EXTRACTION_WIDTH,
+  type SoftwareRppgSession,
+} from "@/lib/forensic/rppg-acquisition";
 import { createRppgEvidenceBundle } from "@/lib/forensic/rppg-evidence-adapter";
 import {
   aggregateRppgObservations,
   RPPG_ACQUISITION_CONFIG_VERSION,
   RPPG_ACQUISITION_ENGINE_VERSION,
+  RPPG_MAX_FRAME_COUNT,
   RPPG_TARGET_RATE_HZ,
   RppgAcquisitionResultSchema,
   type RppgAcquisitionResult,
@@ -418,22 +425,9 @@ async function sampleVideoFramesWithSoftwareDecoder(
   signal?: AbortSignal,
   faceSampler?: FaceSampler,
 ): Promise<VideoMetrics> {
-  const decoded = await decodeVideoSamplesWithSoftwareDecoder({
-    file,
-    sampleCount: FACE_SAMPLE_COUNT,
-    maxDurationSec: MAX_ANALYSIS_DURATION_SEC,
-    maxWidth: MAX_ANALYSIS_WIDTH,
-    maxHeight: MAX_ANALYSIS_HEIGHT,
-    ...(signal ? { signal } : {}),
-  });
-  throwIfAborted(signal);
-
-  await beforeSampling({
-    durationSec: decoded.durationSec,
-    width: decoded.width,
-    height: decoded.height,
-  });
-  throwIfAborted(signal);
+  const rppgState: { session: SoftwareRppgSession | null } = { session: null };
+  let faceSamplerInitialized = false;
+  let metadataReady = false;
 
   let sourceCanvas: HTMLCanvasElement | null = null;
   let sourceContext: CanvasRenderingContext2D | null = null;
@@ -444,6 +438,62 @@ async function sampleVideoFramesWithSoftwareDecoder(
   let previousFrame: Uint8ClampedArray | null = null;
 
   try {
+    const decoded = await decodeVideoSamplesWithSoftwareDecoder({
+      file,
+      sampleCount: FACE_SAMPLE_COUNT,
+      maxDurationSec: MAX_ANALYSIS_DURATION_SEC,
+      maxWidth: MAX_ANALYSIS_WIDTH,
+      maxHeight: MAX_ANALYSIS_HEIGHT,
+      ...(signal ? { signal } : {}),
+      onMetadata: async (metadata) => {
+        if (metadataReady) return;
+        metadataReady = true;
+        await beforeSampling(metadata);
+        throwIfAborted(signal);
+        if (faceSampler) {
+          await faceSampler.initialize();
+          faceSamplerInitialized = true;
+          throwIfAborted(signal);
+          rppgState.session = createSoftwareRppgSession({
+            durationSec: metadata.durationSec,
+            faceSampler,
+            signal,
+          });
+        }
+      },
+      ...(faceSampler
+        ? {
+            rppg: {
+              targetRateHz: RPPG_TARGET_RATE_HZ,
+              maxFrames: RPPG_MAX_FRAME_COUNT,
+              width: RPPG_EXTRACTION_WIDTH,
+              height: RPPG_EXTRACTION_HEIGHT,
+              onFrame: async (sample, captureSequence) => {
+                if (!rppgState.session) return;
+                await rppgState.session.processFrame({
+                  captureSequence,
+                  requestedTimestampSec: sample.requestedTimestampSec,
+                  actualTimestampSec: sample.actualTimestampSec,
+                  width: sample.width,
+                  height: sample.height,
+                  rgba: sample.rgba,
+                });
+              },
+            },
+          }
+        : {}),
+    });
+    throwIfAborted(signal);
+
+    if (!metadataReady) {
+      await beforeSampling({
+        durationSec: decoded.durationSec,
+        width: decoded.width,
+        height: decoded.height,
+      });
+      throwIfAborted(signal);
+    }
+
     sourceCanvas = document.createElement("canvas");
     sourceCanvas.width = decoded.width;
     sourceCanvas.height = decoded.height;
@@ -461,8 +511,11 @@ async function sampleVideoFramesWithSoftwareDecoder(
     }
 
     if (faceSampler) {
-      await faceSampler.initialize();
-      throwIfAborted(signal);
+      if (!faceSamplerInitialized) {
+        await faceSampler.initialize();
+        faceSamplerInitialized = true;
+        throwIfAborted(signal);
+      }
       const faceDimensions = calculateFaceFrameDimensions(decoded.width, decoded.height);
       faceCanvas = document.createElement("canvas");
       faceCanvas.width = faceDimensions.width;
@@ -617,6 +670,21 @@ async function sampleVideoFramesWithSoftwareDecoder(
       sample.rgba.fill(0);
     }
 
+    const rppgAcquisition: RppgAcquisitionResult = rppgState.session
+      ? rppgState.session.finish()
+      : RppgAcquisitionResultSchema.parse({
+          engineVersion: RPPG_ACQUISITION_ENGINE_VERSION,
+          configVersion: RPPG_ACQUISITION_CONFIG_VERSION,
+          processorStatus: "UNAVAILABLE",
+          targetRateHz: RPPG_TARGET_RATE_HZ,
+          observations: [],
+          quality: aggregateRppgObservations([], "UNAVAILABLE"),
+          spatialStability: createUnassessedRppgSpatialStability("PROCESSING_UNAVAILABLE", 0, [
+            "Face/ROI sampling was unavailable; optical rPPG acquisition did not run.",
+          ]),
+          limitations: ["Face/ROI sampling was unavailable for browser-local rPPG acquisition."],
+        });
+
     return {
       durationSec: decoded.durationSec,
       width: decoded.width,
@@ -627,25 +695,13 @@ async function sampleVideoFramesWithSoftwareDecoder(
       timestamps,
       faceObservations,
       faceProcessorStatus: faceSampler?.getStatus() ?? "UNAVAILABLE",
-      rppgAcquisition: RppgAcquisitionResultSchema.parse({
-        engineVersion: RPPG_ACQUISITION_ENGINE_VERSION,
-        configVersion: RPPG_ACQUISITION_CONFIG_VERSION,
-        processorStatus: "UNAVAILABLE",
-        targetRateHz: RPPG_TARGET_RATE_HZ,
-        observations: [],
-        quality: aggregateRppgObservations([], "UNAVAILABLE"),
-        spatialStability: createUnassessedRppgSpatialStability("PROCESSING_UNAVAILABLE", 0, [
-          "Experimental rPPG acquisition requires native browser HTMLVideoElement seeking; this video used the libav.js software decoder fallback.",
-        ]),
-        limitations: [
-          "Experimental rPPG optical frame acquisition requires native browser HTMLVideoElement seeking; this video used the libav.js software decoder fallback (e.g., MPEG-4 Part 2 / mp4v). Face landmark sampling completed separately.",
-        ],
-      }),
+      rppgAcquisition,
       visualScreeningTensor,
       visualScreeningSamples,
       decoderUsed: "LIBAV_WASM_SOFTWARE",
     };
   } finally {
+    rppgState.session?.dispose();
     previousFrame?.fill(0);
     if (sourceCanvas) {
       sourceCanvas.width = 0;
@@ -1445,12 +1501,6 @@ export async function runBrowserForensicAnalysis(
       processorStatus: videoMetrics.rppgAcquisition?.processorStatus ?? "UNAVAILABLE",
       ...(videoMetrics.rppgAcquisition
         ? { spatialStability: videoMetrics.rppgAcquisition.spatialStability }
-        : {}),
-      ...(videoMetrics.decoderUsed === "LIBAV_WASM_SOFTWARE"
-        ? {
-            unavailableReason:
-              "Experimental rPPG processing requires native browser HTMLVideoElement frame seeking; this clip used the libav.js software decoder fallback (e.g., MPEG-4 Part 2 / mp4v).",
-          }
         : {}),
       cancelled: signal?.aborted,
     });

@@ -18,7 +18,13 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { createCase, caseListQueryOptions, formatCaseReference } from "@/lib/meetshield-data";
+import {
+  caseDetailQueryOptions,
+  createCase,
+  caseListQueryOptions,
+  formatCaseReference,
+} from "@/lib/meetshield-data";
+import { caseVaultQueryOptions } from "@/lib/vault-storage";
 import {
   clampCasePage,
   normalizeCasePage,
@@ -124,6 +130,75 @@ function CasesPage() {
     setSaving(true);
     try {
       const created = await createCase({ title, sourceContext });
+      // Prime both query caches and warm the analyzer chunk immediately so navigating
+      // to the new case renders instantaneously instead of stalling on a skeleton loader.
+      const createdDetail: {
+        record: typeof created;
+        activity: {
+          id: string;
+          case_id: string;
+          actor_id: string | null;
+          event_type: "case.created" | "case.updated";
+          details: Record<string, string | number | boolean | null>;
+          created_at: string;
+        }[];
+      } = {
+        record: created,
+        activity: [
+          {
+            id: `optimistic-created-${created.id}`,
+            case_id: created.id,
+            actor_id: currentUser.id,
+            event_type: "case.created",
+            details: {
+              original_event_type: "case.created",
+              summary: `Created case "${created.title}"`,
+              status: created.status,
+            },
+            created_at: created.created_at,
+          },
+        ],
+      };
+      queryClient.setQueryData(
+        caseDetailQueryOptions(currentUser.id, created.id).queryKey,
+        () => createdDetail as never,
+      );
+      queryClient.setQueryData(caseVaultQueryOptions(currentUser.id, created.id).queryKey, {
+        forensicReport: null,
+        legacyForensicReport: false,
+        savedEvidenceSummary: null,
+        savedEvidenceRecords: [],
+        reportHistory: [],
+        selectedReportId: null,
+        retention: {
+          policy: "ZERO_RETENTION" as const,
+          legalHoldReason: "",
+          expiresAt: null,
+          retainedMediaPath: null,
+          retainedMediaName: null,
+          retainedMediaBytes: 0,
+          retainedMediaSha256: null,
+          scanStatus: "NOT_RETAINED" as const,
+          updatedAt: created.updated_at,
+          autoPurgedAt: null,
+        },
+        decisions: [],
+        auditTrail: [
+          {
+            id: `optimistic-audit-${created.id}`,
+            action: "case.created" as const,
+            actorId: currentUser.id,
+            actorName: currentUser.user_metadata?.["display_name"]
+              ? String(currentUser.user_metadata["display_name"])
+              : (currentUser.email ?? "Investigator"),
+            actorRole: ext.role,
+            summary: `Created case "${created.title}"`,
+            metadata: { status: created.status },
+            createdAt: created.created_at,
+          },
+        ],
+      });
+      warmCaseDetailChunk();
       void queryClient.invalidateQueries({ queryKey: ["meetshield", "dashboard"] });
       void queryClient.invalidateQueries({ queryKey: ["meetshield", "cases"] });
       setCreateOpen(false);

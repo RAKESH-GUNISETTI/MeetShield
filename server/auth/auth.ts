@@ -271,17 +271,45 @@ export async function requireAuthenticatedContext(
     throw new Error("Unauthorized: Valid authenticated session required.");
   }
 
-  // Always verify role authoritatively from database row, never trusting client-supplied claims.
-  const userResult = await targetPool.query<{
+  // Better Auth has cookieCache disabled, so getSession() already loads public."user"
+  // (including additionalFields.role) authoritatively from PostgreSQL on every request.
+  // Only issue a fallback SELECT if role is missing from the session payload.
+  const sessionUser = session.user as {
+    id: string;
+    email: string;
+    name: string;
+    image?: string | null;
+    role?: string | null;
+  };
+  let userRow: {
     id: string;
     email: string;
     name: string;
     image: string | null;
     role: string | null;
-  }>(`SELECT "id", "email", "name", "image", "role" FROM public."user" WHERE "id" = $1`, [
-    session.user.id,
-  ]);
-  const userRow = userResult.rows[0];
+  } | null =
+    typeof sessionUser.role === "string" && sessionUser.role.length > 0
+      ? {
+          id: sessionUser.id,
+          email: sessionUser.email,
+          name: sessionUser.name,
+          image: sessionUser.image ?? null,
+          role: sessionUser.role,
+        }
+      : null;
+
+  if (!userRow) {
+    const userResult = await targetPool.query<{
+      id: string;
+      email: string;
+      name: string;
+      image: string | null;
+      role: string | null;
+    }>(`SELECT "id", "email", "name", "image", "role" FROM public."user" WHERE "id" = $1`, [
+      session.user.id,
+    ]);
+    userRow = userResult.rows[0] ?? null;
+  }
   if (!userRow) {
     throw new Error("Unauthorized: User account not found.");
   }

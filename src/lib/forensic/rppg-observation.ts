@@ -278,7 +278,7 @@ export function aggregateRppgObservations(
       {
         id: "SAMPLE_INTERVAL_CONSISTENCY",
         status: intervalPass ? "PASS" : "FAIL",
-        description: "Measured intervals remain near the 5 Hz target without excessive variation.",
+        description: `Measured intervals remain near the ${RPPG_TARGET_RATE_HZ} Hz target without excessive variation.`,
         observed:
           medianInterval === null
             ? null

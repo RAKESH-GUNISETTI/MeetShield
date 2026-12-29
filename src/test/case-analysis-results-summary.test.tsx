@@ -147,4 +147,72 @@ describe("CaseAnalysisResultsSummary", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Espectro no disponible")).toBeInTheDocument();
   });
+
+  it("surfaces failed rPPG quality-gate details instead of generic boilerplate and flags video-only audio", () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+
+    const videoOnlyReport = makeReport();
+    videoOnlyReport.mediaSpecs.hasAudio = false;
+    videoOnlyReport.quality.audio.durationSec = null;
+
+    render(
+      <CaseAnalysisResultsSummary
+        report={videoOnlyReport}
+        evidenceBundle={null}
+        faceSampling={null}
+        rppgAcquisition={null}
+        rppgProcessing={{
+          engineVersion: "meetshield-rppg-processing-v1",
+          configVersion: "meetshield-rppg-pos-v1",
+          status: "INSUFFICIENT_QUALITY",
+          processorStatus: "AVAILABLE",
+          effectiveInputRateHz: 10,
+          uniformProcessingRateHz: 10,
+          analysisDurationSec: 15.2,
+          frequencyResolutionHz: 0.039,
+          maximumObservedGapSec: 0.1,
+          inputSampleCount: 152,
+          resampledSampleCount: 152,
+          missingObservationFraction: 0,
+          intervalVariationSec: 0,
+          processedSignal: [0.1, -0.2, 0.3],
+          processedTimestampsSec: [0, 0.1, 0.2],
+          spectrum: [{ frequencyHz: 1.0, power: 2.1 }],
+          dominantFrequencyHz: 1.0,
+          spectralPeakProminence: 2.1,
+          spectralConcentration: 0.09,
+          qualityConditions: [
+            {
+              id: "SPECTRAL_SUPPORT",
+              status: "FAIL",
+              description:
+                "A supported 0.5–3 Hz peak has prominence 3:1 and concentration 15 percent or greater.",
+              observed: "prominence 2.10; concentration 9.0%",
+            },
+          ],
+          limitations: [
+            "Linear interpolation fills evenly spaced processing timestamps only; it is not retained as acquired evidence.",
+          ],
+        }}
+        language="en"
+      />,
+    );
+
+    expect(screen.getAllByText("No audio track").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText(/prominence 2\.10; concentration 9\.0%/)).toBeInTheDocument();
+    expect(screen.queryByText(/Linear interpolation fills evenly spaced/)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "rPPG POS-style waveform (exploratory)" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("list", { name: "rPPG quality-gate diagnostic matrix" }),
+    ).toBeInTheDocument();
+  });
 });

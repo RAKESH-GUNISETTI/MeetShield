@@ -140,6 +140,6 @@ describe("Production hardening UI checks", () => {
     expect(screen.getByText("504")).toBeInTheDocument();
     expect(screen.getByText("400")).toBeInTheDocument();
     expect(screen.getByText("0.0%")).toBeInTheDocument();
-    expect(screen.getByText("INSUFFICIENT QUALITY")).toBeInTheDocument();
+    expect(screen.getAllByText("INSUFFICIENT QUALITY").length).toBeGreaterThanOrEqual(2);
   });
 });

@@ -934,7 +934,18 @@ test.describe("browser workflows with PostgreSQL and Better Auth", () => {
       ),
     ).toBe(true);
     expect(externalRequests).toEqual([]);
-    expect(mutatingRequests).toEqual([]);
+    const nonAuditMutations = mutatingRequests.filter((entry) => {
+      const marker = "/_serverFn/";
+      const idx = entry.indexOf(marker);
+      if (idx === -1) return true;
+      try {
+        const decoded = Buffer.from(entry.slice(idx + marker.length), "base64").toString("utf8");
+        return !decoded.includes("pgRecordReportExportServerFn");
+      } catch {
+        return true;
+      }
+    });
+    expect(nonAuditMutations).toEqual([]);
     expect(backend.unexpectedRequests).toEqual([]);
   });
 

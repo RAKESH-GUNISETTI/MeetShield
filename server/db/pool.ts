@@ -162,7 +162,9 @@ export function getPoolDiagnostics(connectionString?: string): {
   const effectiveUrl = connectionString ?? process.env["DATABASE_URL"]?.trim();
   return {
     serverlessMode,
-    maxConnections: Number(process.env["PG_POOL_MAX"] ?? (serverlessMode ? 1 : 12)),
+    // Keep serverless pool compact (2) so concurrent route loaders inside one warm instance
+    // (e.g., case-detail + case-vault) do not serialize behind a single pooled connection.
+    maxConnections: Number(process.env["PG_POOL_MAX"] ?? (serverlessMode ? 2 : 12)),
     idleTimeoutMs: Number(process.env["PG_IDLE_TIMEOUT_MS"] ?? (serverlessMode ? 5_000 : 30_000)),
     statementTimeoutMs: Number(process.env["PG_STATEMENT_TIMEOUT_MS"] ?? 15_000),
     sslMode: resolvePgSslMode(effectiveUrl),
@@ -259,25 +261,20 @@ export async function withAuthenticatedTransaction<T>(
   pool: DbPoolLike = getDatabasePool(),
 ): Promise<T> {
   return withTransaction(async (client) => {
-    await client.query(`SELECT pg_catalog.set_config('app.current_user_id', $1, true)`, [
-      params.userId,
-    ]);
-    await client.query(`SELECT pg_catalog.set_config('app.current_user_role', $1, true)`, [
-      params.role,
-    ]);
+    const expressions: string[] = [
+      `pg_catalog.set_config('app.current_user_id', $1, true)`,
+      `pg_catalog.set_config('app.current_user_role', $2, true)`,
+    ];
     if (params.allowStatusTransition) {
-      await client.query(
-        `SELECT pg_catalog.set_config('app.allow_status_transition', 'true', true)`,
-      );
+      expressions.push(`pg_catalog.set_config('app.allow_status_transition', 'true', true)`);
     }
     if (params.allowRoleAdminWrite) {
-      await client.query(
-        `SELECT pg_catalog.set_config('app.allow_role_admin_write', 'true', true)`,
-      );
+      expressions.push(`pg_catalog.set_config('app.allow_role_admin_write', 'true', true)`);
     }
     if (params.bypassRls) {
-      await client.query(`SELECT pg_catalog.set_config('app.bypass_rls', 'true', true)`);
+      expressions.push(`pg_catalog.set_config('app.bypass_rls', 'true', true)`);
     }
+    await client.query(`SELECT ${expressions.join(", ")}`, [params.userId, params.role]);
     return fn(client);
   }, pool);
 }
@@ -290,8 +287,9 @@ export async function withSystemTransaction<T>(
   pool: DbPoolLike = getDatabasePool(),
 ): Promise<T> {
   return withTransaction(async (client) => {
-    await client.query(`SELECT pg_catalog.set_config('app.bypass_rls', 'true', true)`);
-    await client.query(`SELECT pg_catalog.set_config('app.allow_status_transition', 'true', true)`);
+    await client.query(
+      `SELECT pg_catalog.set_config('app.bypass_rls', 'true', true), pg_catalog.set_config('app.allow_status_transition', 'true', true)`,
+    );
     return fn(client);
   }, pool);
 }
